@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useCallback, useState, useMemo, useEffect } from "react";
 import BrandLogo from "@/components/brand-logo.tsx";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuthActions } from "@convex-dev/auth/react";
@@ -85,6 +85,18 @@ import {
 } from "@/components/ui/avatar.tsx";
 import ThemeToggle from "@/components/theme-toggle.tsx";
 import SiteFooter from "@/components/site-footer.tsx";
+import {
+  deleteProject,
+  fetchProject,
+  fetchProjects,
+  fetchTrial,
+  restoreProject,
+  saveProject,
+  saveTrial,
+} from "@/lib/tracking/data-api.ts";
+import { findLocalProjects, forgetLocalProject, type LocalProject } from "@/lib/tracking/project-store.ts";
+import { SAMPLE_PROJECTS } from "@/lib/tracking/sample-projects.ts";
+import { saveBlob } from "@/lib/export-data.ts";
 
 // ==========================================
 // TYPES & DATA STRUCTURES
@@ -132,135 +144,6 @@ export interface UserSettings {
   exportFormat: "json" | "csv" | "excel";
 }
 
-// Initial Mock Data
-const INITIAL_PROJECTS: ProjectItem[] = [
-  {
-    id: "proj-1",
-    name: "CORT-Stress Anxiolytic Battery",
-    description: "Assessment of novel anxiolytic compound AC-984 in acute stress rodent paradigm.",
-    templateId: "elevated_plus",
-    templateName: "Elevated Plus Maze",
-    templateShort: "EPM",
-    templateColor: "bg-emerald-500/15 text-emerald-600 border-emerald-500/30 dark:text-emerald-400",
-    investigator: "Dr. Alex Morgan",
-    institution: "Cambridge Neurobiology Lab",
-    strain: "C57BL/6J Mice (n=18)",
-    trialCount: 24,
-    subjectCount: 18,
-    totalDuration: "02h 45m",
-    lastModified: "15 mins ago",
-    createdAt: "2026-10-18",
-    status: "active",
-    confidence: 99.4,
-    tags: ["Anxiety", "Pharmacology", "Plus-Maze"],
-    metricsSummary: [
-      { label: "Open Arm Dwell", value: "18.4", unit: "%" },
-      { label: "Latency to Closed", value: "4.2", unit: "s" },
-      { label: "Mean Velocity", value: "11.2", unit: "cm/s" },
-    ],
-  },
-  {
-    id: "proj-2",
-    name: "Spatial Memory Deficit - APP/PS1 Cohort",
-    description: "Hippocampal-dependent spatial learning and memory retention in Alzheimer's disease model.",
-    templateId: "barnes_maze",
-    templateName: "Barnes Maze",
-    templateShort: "BM",
-    templateColor: "bg-amber-500/15 text-amber-600 border-amber-500/30 dark:text-amber-400",
-    investigator: "Elena Vance, MSc",
-    institution: "Dept. of Cognitive Neuroscience",
-    strain: "APP/PS1 Transgenic (n=14)",
-    trialCount: 42,
-    subjectCount: 14,
-    totalDuration: "04h 12m",
-    lastModified: "2 hours ago",
-    createdAt: "2026-10-12",
-    status: "in_analysis",
-    confidence: 98.7,
-    tags: ["Alzheimers", "Spatial Learning", "Memory"],
-    metricsSummary: [
-      { label: "Escape Latency", value: "22.8", unit: "s" },
-      { label: "Quadrant Bias", value: "54.2", unit: "%" },
-      { label: "Primary Errors", value: "2.8", unit: "avg" },
-    ],
-  },
-  {
-    id: "proj-3",
-    name: "Dopamine Transporter Knockout Locomotion",
-    description: "Open field exploratory hyperactivity and thigmotaxis analysis in DAT-KO vs Wild Type.",
-    templateId: "open_field",
-    templateName: "Open Field Test",
-    templateShort: "OFT",
-    templateColor: "bg-cyan-500/15 text-cyan-600 border-cyan-500/30 dark:text-cyan-400",
-    investigator: "Dr. Alex Morgan",
-    institution: "Cambridge Neurobiology Lab",
-    strain: "DAT-KO & WT Littermates (n=20)",
-    trialCount: 36,
-    subjectCount: 20,
-    totalDuration: "03h 30m",
-    lastModified: "Yesterday",
-    createdAt: "2026-10-05",
-    status: "completed",
-    confidence: 99.8,
-    tags: ["Locomotion", "Dopamine", "Exploration"],
-    metricsSummary: [
-      { label: "Total Distance", value: "2,410", unit: "cm" },
-      { label: "Center Dwell", value: "14.2", unit: "s" },
-      { label: "Thigmotaxis Index", value: "81.6", unit: "%" },
-    ],
-  },
-  {
-    id: "proj-4",
-    name: "Prefrontal Lesion Novel Object Recognition",
-    description: "Evaluating recognition memory and perceptual novelty discrimination across temporal delays.",
-    templateId: "nor",
-    templateName: "Novel Object Recognition",
-    templateShort: "NOR",
-    templateColor: "bg-purple-500/15 text-purple-600 border-purple-500/30 dark:text-purple-400",
-    investigator: "Marcus Chen, PhD",
-    institution: "Institute of Behavioral Science",
-    strain: "Long-Evans Rats (n=12)",
-    trialCount: 24,
-    subjectCount: 12,
-    totalDuration: "02h 10m",
-    lastModified: "3 days ago",
-    createdAt: "2026-09-28",
-    status: "completed",
-    confidence: 97.9,
-    tags: ["Recognition", "PFC", "Novelty"],
-    metricsSummary: [
-      { label: "Discrim. Index", value: "+0.38", unit: "" },
-      { label: "Novel Dwell", value: "48.2", unit: "s" },
-      { label: "Familiar Dwell", value: "21.6", unit: "s" },
-    ],
-  },
-  {
-    id: "proj-5",
-    name: "Working Memory Spontaneous Alternation",
-    description: "Short-term spatial working memory in symmetrical Y-maze without explicit reward.",
-    templateId: "y_maze",
-    templateName: "Y-Maze Alternation",
-    templateShort: "YM",
-    templateColor: "bg-indigo-500/15 text-indigo-600 border-indigo-500/30 dark:text-indigo-400",
-    investigator: "Elena Vance, MSc",
-    institution: "Dept. of Cognitive Neuroscience",
-    strain: "C57BL/6J WT (n=16)",
-    trialCount: 20,
-    subjectCount: 16,
-    totalDuration: "01h 40m",
-    lastModified: "5 days ago",
-    createdAt: "2026-09-20",
-    status: "archived",
-    confidence: 99.1,
-    tags: ["Working Memory", "Y-Maze", "Baseline"],
-    metricsSummary: [
-      { label: "Alternation Rate", value: "68.4", unit: "%" },
-      { label: "Total Arm Entries", value: "32", unit: "" },
-      { label: "Immobility Time", value: "12.4", unit: "s" },
-    ],
-  },
-];
-
 const TEMPLATE_OPTIONS = [
   {
     id: "open_field",
@@ -306,6 +189,8 @@ const TEMPLATE_OPTIONS = [
   },
 ];
 
+const errorText = (err: unknown) => (err instanceof Error ? err.message : "Please try again.");
+
 // ==========================================
 // MAIN COMPONENT
 // ==========================================
@@ -317,29 +202,44 @@ export default function UserDashboard() {
   // ----------------------------------------
   // Persistent State
   // ----------------------------------------
-  const [projects, setProjects] = useState<ProjectItem[]>(() => {
-    if (typeof window === "undefined") return INITIAL_PROJECTS;
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [loadError, setLoadError] = useState("");
+  // Trials that earlier versions stored only in this browser.
+  const [localProjects, setLocalProjects] = useState<LocalProject[]>([]);
+  const [isImporting, setIsImporting] = useState(false);
+
+  const reload = useCallback(async () => {
     try {
-      const saved = localStorage.getItem("amaze:projects");
-      return saved ? JSON.parse(saved) : INITIAL_PROJECTS;
-    } catch {
-      return INITIAL_PROJECTS;
+      setProjects(await fetchProjects());
+      setLoadState("ready");
+    } catch (err) {
+      setLoadError(errorText(err));
+      setLoadState("error");
     }
-  });
+  }, []);
+  useEffect(() => {
+    setLocalProjects(findLocalProjects());
+    void reload();
+  }, [reload]);
+
+  // Demonstration projects are shown only while there is nothing real to show, and are never counted.
+  const showSamples = loadState === "ready" && projects.length === 0;
+  const listed = showSamples ? SAMPLE_PROJECTS : projects;
 
   const [userProfile, setUserProfile] = useState<UserProfile>(() => {
     const fallback: UserProfile = {
-      name: "Dr. Alex Morgan",
-      email: "a.morgan@cam.ac.uk",
-      institution: "University of Cambridge",
-      department: "Department of Physiology, Development & Neuroscience",
-      role: "Senior Behavioral Neurobiologist",
-      researchFocus: "Neural circuitry of anxiety and spatial memory encoding in rodent models",
+      name: "Researcher",
+      email: "",
+      institution: "",
+      department: "",
+      role: "",
+      researchFocus: "",
     };
     if (typeof window === "undefined") return fallback;
     try {
       const saved = localStorage.getItem("amaze:user_profile");
-      return saved ? JSON.parse(saved) : fallback;
+      return saved ? { ...fallback, ...JSON.parse(saved) } : fallback;
     } catch {
       return fallback;
     }
@@ -363,12 +263,6 @@ export default function UserDashboard() {
       return fallbackSettings;
     }
   });
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      localStorage.setItem("amaze:projects", JSON.stringify(projects));
-    }
-  }, [projects]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -426,7 +320,7 @@ export default function UserDashboard() {
 
   // Filtered & Sorted Projects
   const filteredProjects = useMemo(() => {
-    return projects
+    return listed
       .filter((p) => {
         const matchesSearch =
           p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -444,7 +338,7 @@ export default function UserDashboard() {
         if (sortBy === "trials") return b.trialCount - a.trialCount;
         return 0; // default chronological/recent order
       });
-  }, [projects, searchQuery, selectedTemplateFilter, sortBy]);
+  }, [listed, searchQuery, selectedTemplateFilter, sortBy]);
 
   // Summary Metrics
   const totalTrials = useMemo(
@@ -460,7 +354,7 @@ export default function UserDashboard() {
   // ACTIONS
   // ----------------------------------------
 
-  const handleCreateProject = (e: React.FormEvent) => {
+  const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newProject.name.trim()) {
       toast.error("Please enter a project title.");
@@ -486,7 +380,7 @@ export default function UserDashboard() {
       lastModified: "Just now",
       createdAt: new Date().toISOString().split("T")[0],
       status: "active",
-      confidence: 99.5,
+      confidence: 0,
       tags: [tpl.short, newProject.strain.trim()],
       metricsSummary: [
         { label: "Status", value: "Ready" },
@@ -495,7 +389,12 @@ export default function UserDashboard() {
       ],
     };
 
-    setProjects([created, ...projects]);
+    try {
+      await saveProject(created);
+    } catch (err) {
+      toast.error("Project was not created", { description: errorText(err) });
+      return;
+    }
     setIsCreateOpen(false);
     setNewProject({
       name: "",
@@ -511,34 +410,78 @@ export default function UserDashboard() {
     navigate(`/setup?projectId=${created.id}&template=${created.templateId}`);
   };
 
-  const handleDeleteProject = (id: string, name: string) => {
-    setProjects(projects.filter((p) => p.id !== id));
-    toast.info(`Project "${name}" removed from dashboard.`);
+  const handleDeleteProject = async (id: string, name: string) => {
+    try {
+      await deleteProject(id);
+    } catch (err) {
+      toast.error(`"${name}" was not deleted`, { description: errorText(err) });
+      return;
+    }
+    await reload();
+    toast.info(`Project "${name}" deleted.`, {
+      duration: 10000,
+      action: {
+        label: "Undo",
+        onClick: () =>
+          void restoreProject(id)
+            .then(reload)
+            .catch((err) => toast.error("Could not undo", { description: errorText(err) })),
+      },
+    });
   };
 
-  const handleDuplicateProject = (project: ProjectItem) => {
+  const handleDuplicateProject = async (project: ProjectItem) => {
     const copy: ProjectItem = {
       ...project,
       id: `proj-${Date.now()}`,
       name: `${project.name} (Copy)`,
-      lastModified: "Just now",
-      trialCount: 0,
       status: "active",
+      metricsSummary: [],
     };
-    setProjects([copy, ...projects]);
-    toast.success(`Project duplicated as "${copy.name}".`);
+    try {
+      await saveProject(copy);
+      await reload();
+      toast.success(`Project duplicated as "${copy.name}" (settings only, no trials).`);
+    } catch (err) {
+      toast.error("Project was not duplicated", { description: errorText(err) });
+    }
   };
 
-  const handleExportProject = (project: ProjectItem) => {
-    const dataStr =
-      "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(project, null, 2));
-    const downloadAnchor = document.createElement("a");
-    downloadAnchor.setAttribute("href", dataStr);
-    downloadAnchor.setAttribute("download", `${project.name.replace(/\s+/g, "_")}_export.json`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
-    toast.success(`Exported data for ${project.name}.`);
+  const handleExportProject = async (project: ProjectItem) => {
+    try {
+      const { project: details, trials } = await fetchProject(project.id);
+      const full = [];
+      for (const t of trials) full.push(await fetchTrial(project.id, t.id));
+      saveBlob(
+        `${project.name.replace(/\s+/g, "_")}_export.json`,
+        new Blob([JSON.stringify({ ...details, trials: full })], { type: "application/json" }),
+      );
+      toast.success(`Exported ${project.name} with ${full.length} trials.`);
+    } catch (err) {
+      toast.error("Export failed", { description: errorText(err) });
+    }
+  };
+
+  const localTrialCount = localProjects.reduce((n, p) => n + p.trials.length, 0);
+
+  /** Copies this browser's old projects into the account; each is removed here only once fully stored. */
+  const handleImport = async () => {
+    setIsImporting(true);
+    let problem = "";
+    for (const local of localProjects) {
+      try {
+        await saveProject(local.project);
+        for (const t of local.trials) await saveTrial(t, local.project);
+        forgetLocalProject(local.localId);
+      } catch (err) {
+        problem = `"${local.project.name}": ${errorText(err)}`;
+      }
+    }
+    setLocalProjects(findLocalProjects());
+    setIsImporting(false);
+    await reload();
+    if (problem) toast.error("Some projects are still only in this browser", { description: problem, duration: 15000 });
+    else toast.success("Your earlier trials are now stored in your account.");
   };
 
   const handleSaveProfile = (e: React.FormEvent) => {
@@ -707,7 +650,7 @@ export default function UserDashboard() {
               Welcome back, {userProfile.name}
             </h1>
             <p className="mt-1 text-xs text-[#596780] sm:text-sm dark:text-[#96a3ba]">
-              {userProfile.department} · {userProfile.institution}
+              {[userProfile.department, userProfile.institution].filter(Boolean).join(" · ")}
             </p>
           </div>
 
@@ -723,8 +666,29 @@ export default function UserDashboard() {
           </div>
         </div>
 
+        {localProjects.length > 0 && (
+          <div role="status" className="mb-6 flex flex-col gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm sm:flex-row sm:items-center sm:justify-between">
+            <p>
+              {localProjects.length} {localProjects.length === 1 ? "project" : "projects"} ({localTrialCount}{" "}
+              {localTrialCount === 1 ? "trial" : "trials"}) from an earlier version exist only in this browser. If they are yours, move
+              them to your account to keep them safe.
+            </p>
+            <Button size="sm" onClick={() => void handleImport()} disabled={isImporting || loadState !== "ready"}>
+              {isImporting ? "Moving..." : "Move to my account"}
+            </Button>
+          </div>
+        )}
+        {loadState === "error" && (
+          <div role="alert" className="mb-6 flex items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm">
+            <p>Your projects could not be loaded. {loadError}</p>
+            <Button size="sm" variant="outline" onClick={() => void reload()}>
+              Try again
+            </Button>
+          </div>
+        )}
+
         {/* Quick Scientific Stats Strip */}
-        <div className="mb-10 grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+        <div className="mb-10 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
           <div className="rounded-xl border border-[#d1dcee] bg-white p-4 shadow-2xs dark:border-white/[0.07] dark:bg-[#101827]">
             <div className="flex items-center justify-between text-muted-foreground">
               <span className="font-mono text-[10px] uppercase tracking-wider text-[#586680] dark:text-[#8f9db7]">
@@ -733,10 +697,10 @@ export default function UserDashboard() {
               <FolderKanban className="size-4 text-[#2a5ed3] dark:text-[#6ab4ff]" />
             </div>
             <p className="mt-2 text-2xl font-bold tracking-tight text-[#1e2b42] dark:text-white">
-              {projects.length}
+              {loadState === "ready" ? projects.length : "–"}
             </p>
             <p className="mt-0.5 text-[11px] text-muted-foreground">
-              Across 5 test paradigms
+              {`Across ${new Set(projects.map((p) => p.templateId)).size} test types`}
             </p>
           </div>
 
@@ -748,7 +712,7 @@ export default function UserDashboard() {
               <Activity className="size-4 text-[#2a5ed3] dark:text-[#6ab4ff]" />
             </div>
             <p className="mt-2 text-2xl font-bold tracking-tight text-[#1e2b42] dark:text-white">
-              {totalTrials}
+              {loadState === "ready" ? totalTrials : "–"}
             </p>
             <p className="mt-0.5 text-[11px] text-muted-foreground">
               Complete trajectory logs
@@ -763,27 +727,13 @@ export default function UserDashboard() {
               <Users className="size-4 text-[#2a5ed3] dark:text-[#6ab4ff]" />
             </div>
             <p className="mt-2 text-2xl font-bold tracking-tight text-[#1e2b42] dark:text-white">
-              {totalSubjects}
+              {loadState === "ready" ? totalSubjects : "–"}
             </p>
             <p className="mt-0.5 text-[11px] text-muted-foreground">
               Mice &amp; rats in cohort
             </p>
           </div>
 
-          <div className="rounded-xl border border-[#d1dcee] bg-white p-4 shadow-2xs dark:border-white/[0.07] dark:bg-[#101827]">
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-[#586680] dark:text-[#8f9db7]">
-                Arena Accuracy
-              </span>
-              <ScanSearch className="size-4 text-[#2a5ed3] dark:text-[#6ab4ff]" />
-            </div>
-            <p className="mt-2 text-2xl font-bold tracking-tight text-[#1e2b42] dark:text-white">
-              99.2%
-            </p>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              Automated zone extraction
-            </p>
-          </div>
         </div>
 
         {/* ==================================================== */}
@@ -794,7 +744,7 @@ export default function UserDashboard() {
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-3">
               <h2 className="text-xl font-semibold tracking-tight text-[#1a2539] dark:text-[#eff5ff]">
-                Recent Projects
+                {showSamples ? "Sample Projects" : "Recent Projects"}
               </h2>
               <span className="rounded-full border border-[#d1dcee] bg-white px-2.5 py-0.5 font-mono text-xs font-semibold text-[#2a5ed3] shadow-2xs dark:border-white/10 dark:bg-white/[0.04] dark:text-[#6ab4ff]">
                 {filteredProjects.length}
@@ -858,6 +808,13 @@ export default function UserDashboard() {
               </div>
             </div>
           </div>
+
+          {showSamples && (
+            <p className="text-sm text-muted-foreground">
+              These are examples with generated data. They disappear once you create your first project.
+            </p>
+          )}
+          {loadState === "loading" && <p className="text-sm text-muted-foreground">Loading your projects...</p>}
 
           {/* -------------------------------------------------- */}
           {/* Grid View of Recent Projects                       */}

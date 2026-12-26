@@ -1,5 +1,6 @@
 import type { Arena, DetectionSettings, Point } from "./types.ts";
 import type { ProjectItem } from "@/pages/dashboard/page.tsx";
+import { isSampleProject, SAMPLE_PROJECTS } from "./sample-projects.ts";
 
 // ==========================================================================
 // TRIAL & PROJECT DATA STRUCTURES
@@ -57,6 +58,8 @@ export interface TrialRecord {
     uploadedFileName?: string | null;
     habituationDelay: number;
     scaleCmPerPx?: number;
+    /** Pixel size of the frame that arena, zones and trajectory coordinates refer to. */
+    frame?: { w: number; h: number };
     notes?: string;
   };
   metrics: {
@@ -69,13 +72,14 @@ export interface TrialRecord {
     mobileSeconds: number;
     boutsCount: number;
     zoneEntriesTotal: number;
-    latencyToFirstZone?: number;
+    latencyToFirstZone?: number | null;
     primaryIndexLabel: string;
     primaryIndexValue: string;
   };
   zoneStats: ZoneRecord[];
   trajectory: TrajectoryDataPoint[];
   speedSeries: SpeedDataPoint[];
+  paradigmEndpoints?: { label: string; value: number | null; unit: string; hint: string }[];
 }
 
 // ==========================================================================
@@ -293,91 +297,133 @@ export function generateSampleTrialsForProject(project: ProjectItem): TrialRecor
 // PERSISTENT STORAGE ACCESSORS
 // ==========================================================================
 
-export function getProjectTrials(projectId: string, fallbackProject?: ProjectItem): TrialRecord[] {
+const PROJECTS_KEY = "amaze:projects";
+const trialsKey = (projectId: string) => `amaze:project_${projectId}_trials`;
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Fills in projects that an earlier version stored with only an id and a name, which crashed the dashboard. */
+function repairProject(p: Partial<ProjectItem> & { id: string }): ProjectItem {
+  const complete =
+    Array.isArray(p.tags) &&
+    Array.isArray(p.metricsSummary) &&
+    [p.name, p.description, p.investigator, p.strain, p.templateId, p.status].every((v) => typeof v === "string");
+  if (complete) return p as ProjectItem;
+  const sample = SAMPLE_PROJECTS.find((x) => x.id === p.id);
+  if (sample) return { ...sample, ...p, name: sample.name };
+  return {
+    name: "Untitled project",
+    description: "",
+    templateId: "custom",
+    templateName: "Custom Arena Layout",
+    templateShort: "CA",
+    templateColor: "",
+    investigator: "Not specified",
+    institution: "",
+    strain: "Not specified",
+    trialCount: 0,
+    subjectCount: 0,
+    totalDuration: "",
+    lastModified: "",
+    createdAt: "",
+    status: "active",
+    confidence: 0,
+    tags: [],
+    metricsSummary: [],
+    ...p,
+  };
+}
+
+/** Projects that earlier versions kept in this browser. */
+function loadLocalProjects(): ProjectItem[] {
   try {
-    if (typeof window !== "undefined") {
-      const key = `amaze:project_${projectId}_trials`;
-      const saved = localStorage.getItem(key);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (
-          Array.isArray(parsed) &&
-          parsed.length > 0 &&
-          parsed[0] &&
-          typeof parsed[0] === "object" &&
-          parsed[0].metrics &&
-          parsed[0].experimentalSettings
-        ) {
-          return parsed;
-        }
-      }
+    const parsed: unknown = JSON.parse(localStorage.getItem(PROJECTS_KEY) ?? "null");
+    if (Array.isArray(parsed)) {
+      return parsed
+        .filter((p): p is Partial<ProjectItem> & { id: string } => isRecord(p) && typeof p.id === "string")
+        .map(repairProject);
     }
-  } catch (err) {
-    console.warn("Failed to read trials from localStorage:", err);
+  } catch {
+    // Storage is unavailable or unreadable.
   }
-
-  // If no valid recorded trials exist yet, synthesize complete samples
-  if (fallbackProject) {
-    const samples = generateSampleTrialsForProject(fallbackProject);
-    try {
-      if (typeof window !== "undefined") {
-        localStorage.setItem(`amaze:project_${projectId}_trials`, JSON.stringify(samples));
-      }
-    } catch {}
-    return samples;
-  }
-
   return [];
 }
 
-export function saveTrialToProject(trial: TrialRecord): void {
-  try {
-    const pId = trial.projectId;
-    const trialsKey = `amaze:project_${pId}_trials`;
-    const existing = getProjectTrials(pId);
-    
-    // Assign sequential trial number
-    const updatedTrials = [
-      {
-        ...trial,
-        trialNumber: existing.length + 1,
-      },
-      ...existing,
-    ];
-    localStorage.setItem(trialsKey, JSON.stringify(updatedTrials));
-    localStorage.setItem("amaze:last_saved_trial", JSON.stringify(trial));
+/** Generated demonstration trials. Real ids are `trial-<timestamp>...`, so they never match. */
+const isSampleTrialId = (id: unknown, projectId: string) => id === `trial-${projectId}-1` || id === `trial-${projectId}-2`;
 
-    // Update Project in amaze:projects
-    const projRaw = localStorage.getItem("amaze:projects");
-    if (projRaw) {
-      const projects: ProjectItem[] = JSON.parse(projRaw);
-      const idx = projects.findIndex((p) => p.id === pId);
-      if (idx !== -1) {
-        projects[idx].trialCount = updatedTrials.length;
-        projects[idx].lastModified = "Just now";
-        projects[idx].status = "completed";
-        // Update metricsSummary with the latest trial metrics
-        projects[idx].metricsSummary = [
-          { label: "Total Distance", value: `${(trial.metrics.totalDistanceCm / 100).toFixed(1)}`, unit: "m" },
-          { label: trial.metrics.primaryIndexLabel, value: trial.metrics.primaryIndexValue, unit: "" },
-          { label: "Mean Speed", value: `${trial.metrics.meanSpeedCmS}`, unit: "cm/s" },
-        ];
-        localStorage.setItem("amaze:projects", JSON.stringify(projects));
-      }
-    }
-  } catch (err) {
-    console.error("Failed to save trial to project:", err);
-  }
+/** Trials the user recorded. Throws if the stored data can't be read, so it is never removed by mistake. */
+function readRecordedTrials(projectId: string): TrialRecord[] {
+  const parsed: unknown = JSON.parse(localStorage.getItem(trialsKey(projectId)) ?? "[]");
+  if (!Array.isArray(parsed)) throw new Error("Stored trials are not a list.");
+  return parsed
+    .filter((t) => isRecord(t) && !isSampleTrialId(t.id, projectId))
+    .map((t) => {
+      // Earlier versions stored zone results under `zones`.
+      if (Array.isArray(t.zoneStats) || !Array.isArray(t.zones)) return t;
+      const { zones, ...rest } = t;
+      return { ...rest, zoneStats: zones };
+    }) as TrialRecord[];
 }
 
-export function getProjectById(projectId: string): ProjectItem | null {
-  try {
-    const projRaw = localStorage.getItem("amaze:projects");
-    if (projRaw) {
-      const projects: ProjectItem[] = JSON.parse(projRaw);
-      const found = projects.find((p) => p.id === projectId);
-      if (found) return found;
+/** A built-in demonstration project with its generated trials. */
+export function getSampleProject(projectId: string): { project: ProjectItem; trials: TrialRecord[] } | null {
+  const project = SAMPLE_PROJECTS.find((p) => p.id === projectId);
+  return project ? { project, trials: generateSampleTrialsForProject(project) } : null;
+}
+
+/**
+ * Why a trial's numbers must not be used as results, or null for a real measurement.
+ * "simulated" covers a removed page that saved random speeds and distances for any video,
+ * "demo" the built-in animated scenes.
+ */
+export function trialCaveat(trial: TrialRecord): "sample" | "simulated" | "demo" | null {
+  if (isSampleTrialId(trial.id, trial.projectId)) return "sample";
+  if (trial.experimentalSettings.videoSource === "demo") return "demo";
+  return ["upload", "live", "sample", "benchmark"].includes(trial.experimentalSettings.videoSource) ? "simulated" : null;
+}
+
+export type LocalProject = { localId: string; project: ProjectItem; trials: TrialRecord[] };
+
+/** Work that earlier versions kept only in this browser, ready to be stored in the database. */
+export function findLocalProjects(): LocalProject[] {
+  const found: LocalProject[] = [];
+  for (const local of loadLocalProjects()) {
+    let trials: TrialRecord[];
+    try {
+      trials = readRecordedTrials(local.id);
+    } catch {
+      continue; // Unreadable: leave it where it is.
     }
-  } catch {}
-  return null;
+    const sample = isSampleProject(local.id);
+    if (sample && trials.length === 0) continue;
+    // Real trials saved under a demonstration project get a project of their own, without its invented details.
+    const project: ProjectItem = sample
+      ? {
+          ...local,
+          id: `imported-${local.id}`,
+          description: "Trials recorded in this browser.",
+          investigator: "Not specified",
+          institution: "",
+          strain: "Not specified",
+          subjectCount: new Set(trials.map((t) => t.animalNumber)).size,
+          tags: [],
+          metricsSummary: [],
+        }
+      : local;
+    found.push({
+      localId: local.id,
+      project,
+      trials: trials
+        .map((t) => ({ ...t, projectId: project.id, trajectory: t.trajectory ?? [], speedSeries: t.speedSeries ?? [] }))
+        .sort((a, b) => (a.trialNumber || 0) - (b.trialNumber || 0)),
+    });
+  }
+  return found;
+}
+
+/** Removes a project from this browser once the database has confirmed all of it. */
+export function forgetLocalProject(localId: string): void {
+  localStorage.removeItem(trialsKey(localId));
+  localStorage.setItem(PROJECTS_KEY, JSON.stringify(loadLocalProjects().filter((p) => p.id !== localId)));
 }

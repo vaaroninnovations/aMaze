@@ -1,0 +1,26 @@
+{
+  "name": "amaze-api",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Stores aMaze projects and trials in aMaze's own PostgreSQL database",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "start": "node src/index.ts",
+    "dev": "node dev.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/api.test.ts"
+  },
+  "dependencies": {
+    "fastify": "5.12.7",
+    "jose": "6.2.14",
+    "pg": "8.13.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/pg": "8.11.10",
+    "embedded-postgres": "16.14.0-beta.17",
+    "typescript": "5.9.3"
+  }
+}

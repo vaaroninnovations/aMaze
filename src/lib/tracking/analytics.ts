@@ -1,5 +1,5 @@
 import { distance } from "./geometry.ts";
-import { assignZones, JITTER_CM } from "./metrics.ts";
+import { assignZones, MAX_GAP_S, movementSteps } from "./metrics.ts";
 import type { TrackPoint, Zone } from "./types.ts";
 
 export type SpeedSample = { t: number; speed: number };
@@ -12,25 +12,13 @@ export type ZoneOccupancy = { id: string; name: string; color: string; intervals
 
 export type HeatGrid = { cols: number; rows: number; cell: number; data: Float32Array; max: number };
 
-/** Longest gap (s) between samples still attributed to a location; larger gaps are tracking loss. */
-const MAX_GAP_S = 1;
-
 const foundOnly = (points: TrackPoint[]) => points.filter((p) => p.found);
 
 /** Instantaneous speed (cm/s) per detected sample, optionally smoothed with a centered moving average. */
 export function speedSeries(points: TrackPoint[], pxPerCm: number, smoothWindow = 1): SpeedSample[] {
   const found = foundOnly(points);
-  const raw = found.map((p, i) => {
-    const prev = found[i - 1];
-    if (!prev) return { t: p.t, speed: 0 };
-    const dt = p.t - prev.t;
-    const cm = distance(prev, p) / pxPerCm;
-    // Guard against near-zero time step and clamp tracking jump artifacts
-    const effectiveDt = Math.max(dt, 0.02);
-    const rawSpeed = dt > 0 && cm >= JITTER_CM ? cm / effectiveDt : 0;
-    const speed = Math.min(rawSpeed, 100);
-    return { t: p.t, speed };
-  });
+  const steps = movementSteps(found, pxPerCm);
+  const raw = found.map((p, i) => ({ t: p.t, speed: steps[i].speed }));
   const half = Math.floor(Math.max(smoothWindow, 1) / 2);
   if (half === 0) return raw;
   return raw.map((s, i) => {
