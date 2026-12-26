@@ -8,7 +8,7 @@ export type Sheet = { name: string; rows: Row[] };
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-function saveBlob(filename: string, blob: Blob) {
+export function saveBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -30,6 +30,11 @@ function sheetName(name: string, used: Set<string>): string {
 
 export function downloadCsvFile(filename: string, rows: Row[]) {
   // BOM so Excel opens UTF-8 text (names, units) correctly.
+  saveBlob(`${filename}.csv`, new Blob(["\ufeff" + Papa.unparse(rows)], { type: "text/csv;charset=utf-8;" }));
+}
+
+/** Downloads rows of cells that don't share one header. Names containing commas, quotes or # are safe. */
+export function downloadCsvTable(filename: string, rows: (string | number | null)[][]) {
   saveBlob(`${filename}.csv`, new Blob(["\ufeff" + Papa.unparse(rows)], { type: "text/csv;charset=utf-8;" }));
 }
 

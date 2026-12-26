@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Save, FolderPlus, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
@@ -26,12 +26,10 @@ import type { TrackSummary } from "@/lib/tracking/metrics.ts";
 import { testMeasures } from "@/lib/tracking/test-measures.ts";
 import { speedSeries, immobilityBouts } from "@/lib/tracking/analytics.ts";
 import { getTemplate } from "@/lib/tracking/templates.ts";
+import type { TemplateId } from "@/lib/tracking/types.ts";
 import type { TrackingSession } from "../_hooks/use-tracking-session.ts";
-import {
-  saveTrialToProject,
-  type TrialRecord,
-  type ZoneRecord,
-} from "@/lib/tracking/project-store.ts";
+import { fetchProjects, saveTrial } from "@/lib/tracking/data-api.ts";
+import type { TrialRecord, ZoneRecord } from "@/lib/tracking/project-store.ts";
 import type { ProjectItem } from "@/pages/dashboard/page.tsx";
 
 type Props = {
@@ -42,22 +40,44 @@ type Props = {
   onOpenChange: (open: boolean) => void;
 };
 
-const DEFAULT_PROJECTS = [
-  { id: "proj-1", name: "Novel Spatial Memory & Reversal Learning (Morris Water Maze)" },
-  { id: "proj-2", name: "Social Odor Recognition & Olfactory Investigation (APP/PS1)" },
-  { id: "proj-3", name: "Dopamine Transporter Knockout Locomotion (Open Field Test)" },
-  { id: "proj-4", name: "Prefrontal Lesion Novel Object Recognition" },
-  { id: "proj-5", name: "Working Memory Spontaneous Alternation (Y-Maze)" },
-];
+/** Dashboard test type for each tracking template. */
+const PROJECT_TEMPLATES: Partial<Record<TemplateId, ProjectItem["templateId"]>> = {
+  "open-field": "open_field",
+  "barnes-maze": "barnes_maze",
+  "elevated-plus": "elevated_plus",
+  "y-maze": "y_maze",
+  "novel-object": "nor",
+};
 
 export default function SaveTrialDialog({ s, summary, info, open, onOpenChange }: Props) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const paramProjectId = searchParams.get("projectId");
 
-  const [projectsList, setProjectsList] = useState<Array<{ id: string; name: string }>>(DEFAULT_PROJECTS);
-  const [selectedProjectId, setSelectedProjectId] = useState<string>(paramProjectId || "proj-1");
+  const [projectsList, setProjectsList] = useState<ProjectItem[] | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState("");
   const [isCreatingNew, setIsCreatingNew] = useState(false);
+  // Fixed for this dialog, so trying again after a lost connection can't store the trial twice.
+  const [ids] = useState(() => ({
+    project: `proj-${Date.now()}`,
+    trial: `trial-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+    createdAt: new Date().toISOString(),
+  }));
+
+  const loadList = useCallback(async () => {
+    setListError(null);
+    try {
+      const list = await fetchProjects();
+      setProjectsList(list);
+      setSelectedProjectId(list.find((p) => p.id === paramProjectId)?.id ?? list[0]?.id ?? "");
+      if (list.length === 0) setIsCreatingNew(true);
+    } catch (err) {
+      setListError(err instanceof Error ? err.message : "Your projects could not be loaded.");
+    }
+  }, [paramProjectId]);
+  useEffect(() => void loadList(), [loadList]);
+
   const [newProjectName, setNewProjectName] = useState(info.experimentNo || "");
 
   const [animalNumber, setAnimalNumber] = useState(info.animalNo || "M-01");
@@ -66,24 +86,7 @@ export default function SaveTrialDialog({ s, summary, info, open, onOpenChange }
   const [notes, setNotes] = useState("");
   const [isSaving, setIsSaving] = useState(false);
 
-  useEffect(() => {
-    try {
-      if (typeof window !== "undefined") {
-        const raw = localStorage.getItem("amaze:projects");
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setProjectsList(parsed.map((p: ProjectItem) => ({ id: p.id, name: p.name })));
-            if (paramProjectId && parsed.some((p: ProjectItem) => p.id === paramProjectId)) {
-              setSelectedProjectId(paramProjectId);
-            }
-          }
-        }
-      }
-    } catch {}
-  }, [paramProjectId]);
-
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!s.arena) {
       toast.error("Please configure arena before saving trial");
       return;
@@ -91,46 +94,37 @@ export default function SaveTrialDialog({ s, summary, info, open, onOpenChange }
 
     setIsSaving(true);
     try {
-      let finalProjectId = selectedProjectId;
-      let finalProjectName = "Research Project";
+      let project: ProjectItem;
 
       if (isCreatingNew) {
-        finalProjectId = `proj-${Date.now()}`;
-        finalProjectName = newProjectName.trim() || `Experiment ${new Date().toLocaleDateString()}`;
-        
-        // Add new project to storage
-        const newProj: ProjectItem = {
-          id: finalProjectId,
-          name: finalProjectName,
+        project = {
+          id: ids.project,
+          name: newProjectName.trim() || `Experiment ${new Date().toLocaleDateString()}`,
           description: notes.trim() || "Automated tracking project session",
-          templateId: s.templateId,
+          templateId: PROJECT_TEMPLATES[s.templateId] ?? "custom",
           templateName: getTemplate(s.templateId).name,
-          templateShort: s.templateId.substring(0, 3).toUpperCase(),
+          templateShort: getTemplate(s.templateId).short,
           templateColor: "bg-teal-500/15 text-teal-600 border-teal-500/30",
-          investigator: info.investigator || "Dr. Alex Morgan",
-          institution: "Neuroscience Institute",
-          strain: "C57BL/6J (n=1)",
+          investigator: info.investigator || "Not specified",
+          institution: "",
+          strain: "Not specified",
           trialCount: 1,
           subjectCount: 1,
           totalDuration: `${Math.round(summary.duration)}s`,
           lastModified: "Just now",
           createdAt: new Date().toISOString().split("T")[0],
           status: "completed",
-          confidence: 99.2,
+          confidence: Number(summary.detectedPct.toFixed(1)),
           tags: ["Locomotion", "Automated Tracking"],
-          metricsSummary: [
-            { label: "Total Distance", value: `${(summary.totalDistance / 100).toFixed(1)}`, unit: "m" },
-            { label: "Mean Speed", value: `${summary.meanSpeed.toFixed(1)}`, unit: "cm/s" },
-            { label: "Immobile Time", value: `${summary.immobileTime.toFixed(1)}`, unit: "s" },
-          ],
+          metricsSummary: [],
         };
-
-        const existingRaw = localStorage.getItem("amaze:projects");
-        const existingProjects = existingRaw ? JSON.parse(existingRaw) : DEFAULT_PROJECTS;
-        localStorage.setItem("amaze:projects", JSON.stringify([newProj, ...existingProjects]));
       } else {
-        const found = projectsList.find((p) => p.id === selectedProjectId);
-        if (found) finalProjectName = found.name;
+        const found = projectsList?.find((p) => p.id === selectedProjectId);
+        if (!found) {
+          toast.error("Choose a project, or create a new one.");
+          return;
+        }
+        project = { ...found, status: "completed" };
       }
 
       // Convert zones to ZoneRecords
@@ -150,21 +144,20 @@ export default function SaveTrialDialog({ s, summary, info, open, onOpenChange }
       const bouts = immobilityBouts(series, 2.0, 1.0);
       const measures = testMeasures(s.templateId, { summary, zones: s.zones, track: s.track });
 
-      const centerZone = summary.zones.find((z) => z.id === "center" || z.id === "target");
       const primaryMeasure = measures[0];
 
       const trialRecord: TrialRecord = {
-        id: `trial-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        trialNumber: 1,
-        projectId: finalProjectId,
-        projectName: finalProjectName,
+        id: ids.trial,
+        trialNumber: 1, // The database assigns the real number.
+        projectId: project.id,
+        projectName: project.name,
         animalNumber: animalNumber.trim() || "M-01",
         groupNumber: groupNumber.trim() || "Group A",
-        strain: "C57BL/6J WT",
+        strain: project.strain,
         mazeName: getTemplate(s.templateId).name,
         mazeId: s.templateId,
         templateId: s.templateId,
-        createdAt: new Date().toISOString(),
+        createdAt: ids.createdAt,
         durationSeconds: Math.round(summary.duration),
         initialDuration: Math.round(summary.duration),
         experimentalSettings: {
@@ -179,6 +172,7 @@ export default function SaveTrialDialog({ s, summary, info, open, onOpenChange }
           uploadedFileName: s.source?.name || null,
           habituationDelay: 0,
           scaleCmPerPx: 1 / s.pxPerCm,
+          frame: s.dims,
           notes: notes.trim() || undefined,
         },
         metrics: {
@@ -190,25 +184,23 @@ export default function SaveTrialDialog({ s, summary, info, open, onOpenChange }
           immobilityPercent: summary.duration > 0 ? Number(((summary.immobileTime / summary.duration) * 100).toFixed(1)) : 0,
           mobileSeconds: Number(Math.max(0, summary.duration - summary.immobileTime).toFixed(1)),
           boutsCount: bouts.length,
-          latencyToCenterFirstEntry: centerZone?.latency ?? null,
-          latencyToTargetFirstEntry: centerZone?.latency ?? null,
-          timeInCenterSeconds: centerZone ? Number(centerZone.time.toFixed(1)) : 0,
-          timeInTargetSeconds: centerZone ? Number(centerZone.time.toFixed(1)) : 0,
-          percentInCenter: centerZone && summary.duration > 0 ? Number(((centerZone.time / summary.duration) * 100).toFixed(1)) : 0,
-          percentInTarget: centerZone && summary.duration > 0 ? Number(((centerZone.time / summary.duration) * 100).toFixed(1)) : 0,
           zoneEntriesTotal: summary.zones.reduce((acc, z) => acc + z.entries, 0),
-          latencyToFirstZone: summary.zones.length > 0 ? (summary.zones[0].latency ?? 1.2) : 1.2,
+          latencyToFirstZone: summary.zones.reduce<number | null>(
+            (min, z) => (z.latency === null ? min : min === null ? z.latency : Math.min(min, z.latency)),
+            null,
+          ),
           primaryIndexLabel: primaryMeasure?.label || "Key Behavioral Index",
-          primaryIndexValue: primaryMeasure && primaryMeasure.value !== null ? `${primaryMeasure.value.toFixed(primaryMeasure.digits)} ${primaryMeasure.unit}`.trim() : "Optimal",
+          primaryIndexValue: primaryMeasure && primaryMeasure.value !== null ? `${primaryMeasure.value.toFixed(primaryMeasure.digits)} ${primaryMeasure.unit}`.trim() : "N/A",
         },
-        zones: zoneRecords,
+        zoneStats: zoneRecords,
         trajectory: s.track
           .filter((p) => p.found)
-          .map((p) => ({
+          .map((p, i) => ({
             x: Number(p.x.toFixed(1)),
             y: Number(p.y.toFixed(1)),
             t: Number(p.t.toFixed(2)),
-            speed: 0,
+            // One speed per detected sample, in the same order.
+            speed: Number((series[i]?.speed ?? 0).toFixed(1)),
           })),
         speedSeries: series.map((s) => ({
           t: Number(s.t.toFixed(2)),
@@ -223,17 +215,25 @@ export default function SaveTrialDialog({ s, summary, info, open, onOpenChange }
         })),
       };
 
-      saveTrialToProject(trialRecord);
+      project.metricsSummary = [
+        { label: "Total Distance", value: (summary.totalDistance / 100).toFixed(1), unit: "m" },
+        { label: trialRecord.metrics.primaryIndexLabel, value: trialRecord.metrics.primaryIndexValue, unit: "" },
+        { label: "Mean Speed", value: `${trialRecord.metrics.meanSpeedCmS}`, unit: "cm/s" },
+      ];
+      await saveTrial(trialRecord, project);
 
       toast.success("Trial successfully saved to project!", {
-        description: `Trial recorded under ${finalProjectName}`,
+        description: `Trial recorded under ${project.name}`,
       });
 
       onOpenChange(false);
-      navigate(`/project/${encodeURIComponent(finalProjectId)}`);
+      navigate(`/project/${encodeURIComponent(project.id)}`);
     } catch (err) {
       console.error(err);
-      toast.error("Failed to save trial to project. Please try again.");
+      toast.error("Trial was not saved", {
+        description: `${err instanceof Error ? err.message : "Please try again."} Keep this page open: the trial is still here.`,
+        duration: 15000,
+      });
     } finally {
       setIsSaving(false);
     }
@@ -272,13 +272,20 @@ export default function SaveTrialDialog({ s, summary, info, open, onOpenChange }
                 onChange={(e) => setNewProjectName(e.target.value)}
                 className="h-8.5 text-xs"
               />
+            ) : listError ? (
+              <p role="alert" className="text-xs text-destructive">
+                {listError}{" "}
+                <button type="button" onClick={() => void loadList()} className="font-semibold underline">
+                  Try again
+                </button>
+              </p>
             ) : (
               <Select value={selectedProjectId} onValueChange={setSelectedProjectId}>
                 <SelectTrigger className="h-8.5 text-xs">
-                  <SelectValue placeholder="Choose project" />
+                  <SelectValue placeholder={projectsList ? "Choose project" : "Loading projects..."} />
                 </SelectTrigger>
                 <SelectContent>
-                  {projectsList.map((p) => (
+                  {(projectsList ?? []).map((p) => (
                     <SelectItem key={p.id} value={p.id} className="text-xs">
                       {p.name}
                     </SelectItem>
@@ -378,8 +385,8 @@ export default function SaveTrialDialog({ s, summary, info, open, onOpenChange }
           <Button
             type="button"
             size="sm"
-            onClick={handleSave}
-            disabled={isSaving}
+            onClick={() => void handleSave()}
+            disabled={isSaving || (!isCreatingNew && !selectedProjectId)}
             className="bg-[#2a5ed3] hover:bg-[#236ff0] text-white text-xs font-semibold gap-1.5 dark:bg-[#6ab4ff] dark:text-[#0a1222] dark:hover:bg-[#52a7ff]"
           >
             <Save className="size-3.5" />

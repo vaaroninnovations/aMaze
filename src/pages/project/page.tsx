@@ -46,134 +46,83 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import ThemeToggle from "@/components/theme-toggle.tsx";
 import SiteFooter from "@/components/site-footer.tsx";
 import {
-  getProjectById,
-  getProjectTrials,
+  getSampleProject,
+  trialCaveat,
   type TrialRecord,
   type ZoneRecord,
 } from "@/lib/tracking/project-store.ts";
+import { fitFrame, trialFrame } from "@/lib/tracking/track-map.ts";
+import { MAX_GAP_S } from "@/lib/tracking/metrics.ts";
+import { DataApiError, fetchProject, fetchTrial, type TrialListItem } from "@/lib/tracking/data-api.ts";
+import { downloadCsvTable } from "@/lib/export-data.ts";
 import type { ProjectItem } from "@/pages/dashboard/page.tsx";
 
-// Mock Fallback Projects if localStorage is empty
-const FALLBACK_PROJECTS: Record<string, ProjectItem> = {
-  "proj-1": {
-    id: "proj-1",
-    name: "CORT-Stress Anxiolytic Battery",
-    description: "Assessment of novel anxiolytic compound AC-984 in acute stress rodent paradigm.",
-    templateId: "elevated_plus",
-    templateName: "Elevated Plus Maze",
-    templateShort: "EPM",
-    templateColor: "bg-emerald-500/15 text-emerald-600 border-emerald-500/30 dark:text-emerald-400",
-    investigator: "Dr. Alex Morgan",
-    institution: "Cambridge Neurobiology Lab",
-    strain: "C57BL/6J Mice (n=18)",
-    trialCount: 24,
-    subjectCount: 18,
-    totalDuration: "02h 45m",
-    lastModified: "15 mins ago",
-    createdAt: "2026-10-18",
-    status: "active",
-    confidence: 99.4,
-    tags: ["Anxiety", "Pharmacology", "Plus-Maze"],
-    metricsSummary: [
-      { label: "Open Arm Dwell", value: "18.4", unit: "%" },
-      { label: "Latency to Closed", value: "4.2", unit: "s" },
-      { label: "Mean Velocity", value: "11.2", unit: "cm/s" },
-    ],
-  },
-  "proj-2": {
-    id: "proj-2",
-    name: "Spatial Memory Deficit - APP/PS1 Cohort",
-    description: "Hippocampal-dependent spatial learning and memory retention in Alzheimer's disease model.",
-    templateId: "barnes_maze",
-    templateName: "Barnes Maze",
-    templateShort: "BM",
-    templateColor: "bg-amber-500/15 text-amber-600 border-amber-500/30 dark:text-amber-400",
-    investigator: "Elena Vance, MSc",
-    institution: "Dept. of Cognitive Neuroscience",
-    strain: "APP/PS1 Transgenic (n=14)",
-    trialCount: 42,
-    subjectCount: 14,
-    totalDuration: "04h 12m",
-    lastModified: "2 hours ago",
-    createdAt: "2026-10-12",
-    status: "in_analysis",
-    confidence: 98.7,
-    tags: ["Alzheimers", "Spatial Learning", "Memory"],
-    metricsSummary: [
-      { label: "Escape Latency", value: "22.8", unit: "s" },
-      { label: "Quadrant Bias", value: "54.2", unit: "%" },
-      { label: "Primary Errors", value: "2.8", unit: "avg" },
-    ],
-  },
-  "proj-3": {
-    id: "proj-3",
-    name: "Dopamine Transporter Knockout Locomotion",
-    description: "Open field exploratory hyperactivity and thigmotaxis analysis in DAT-KO vs Wild Type.",
-    templateId: "open_field",
-    templateName: "Open Field Test",
-    templateShort: "OFT",
-    templateColor: "bg-cyan-500/15 text-cyan-600 border-cyan-500/30 dark:text-cyan-400",
-    investigator: "Dr. Alex Morgan",
-    institution: "Cambridge Neurobiology Lab",
-    strain: "DAT-KO & WT Littermates (n=20)",
-    trialCount: 36,
-    subjectCount: 20,
-    totalDuration: "03h 30m",
-    lastModified: "Yesterday",
-    createdAt: "2026-10-05",
-    status: "completed",
-    confidence: 99.8,
-    tags: ["Locomotion", "Dopamine", "Exploration"],
-    metricsSummary: [
-      { label: "Total Distance", value: "2,410", unit: "cm" },
-      { label: "Center Dwell", value: "14.2", unit: "s" },
-      { label: "Thigmotaxis Index", value: "81.6", unit: "%" },
-    ],
-  },
-};
+const CAVEATS = {
+  sample: "Sample data: this trial is a generated demonstration, not a recording.",
+  simulated: "Simulated data: this trial came from an earlier demo page whose speed and distance values were random. Re-run the video in the Tracking Workspace.",
+  demo: "Demo data: this trial tracked a built-in animated scene, not a real animal.",
+} as const;
+
+type ProjectData = { project: ProjectItem; trials: (TrialListItem | TrialRecord)[] };
+
+const isFull = (t: TrialListItem | TrialRecord | undefined): t is TrialRecord => t !== undefined && "trajectory" in t;
+
+const errorText = (err: unknown) => (err instanceof Error ? err.message : "Please try again.");
 
 export default function ProjectDetailsPage() {
-  const navigate = useNavigate();
   const params = useParams();
   const [searchParams] = useSearchParams();
-
   const projectId = params.projectId || searchParams.get("projectId") || "proj-1";
+  // A new project id starts from a clean state.
+  return <ProjectLoader key={projectId} projectId={projectId} />;
+}
 
-  // Load Project
-  const project: ProjectItem = useMemo(() => {
-    const fromStorage = getProjectById(projectId);
-    if (fromStorage) return fromStorage;
-    if (FALLBACK_PROJECTS[projectId]) return FALLBACK_PROJECTS[projectId];
-    return {
-      id: projectId,
-      name: `Project ${projectId.toUpperCase()}`,
-      description: "Automated rodent behavioral tracking trial suite and experimental analytics.",
-      templateId: "elevated_plus",
-      templateName: "Elevated Plus Maze",
-      templateShort: "EPM",
-      templateColor: "bg-emerald-500/15 text-emerald-600 border-emerald-500/30 dark:text-emerald-400",
-      investigator: "Principal Investigator",
-      institution: "Behavioral Neuroscience Facility",
-      strain: "Laboratory Rodent",
-      trialCount: 1,
-      subjectCount: 1,
-      totalDuration: "05m 00s",
-      lastModified: "Recently",
-      createdAt: new Date().toISOString().slice(0, 10),
-      status: "completed",
-      confidence: 99.2,
-      tags: ["Behavior", "Automated Tracking"],
-      metricsSummary: [
-        { label: "Total Distance", value: "18.4", unit: "m" },
-        { label: "Mean Velocity", value: "11.4", unit: "cm/s" },
-      ],
+function ProjectLoader({ projectId }: { projectId: string }) {
+  const [data, setData] = useState<ProjectData | null>(() => getSampleProject(projectId));
+  const [error, setError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
+  const isLoaded = data !== null;
+
+  useEffect(() => {
+    if (isLoaded) return;
+    let cancelled = false;
+    setError(null);
+    fetchProject(projectId).then(
+      (d) => !cancelled && setData(d),
+      (err) => !cancelled && setError(err),
+    );
+    return () => {
+      cancelled = true;
     };
-  }, [projectId]);
+  }, [projectId, isLoaded, attempt]);
 
-  // Load Recorded Trials for this project
-  const trials: TrialRecord[] = useMemo(() => {
-    return getProjectTrials(projectId, project);
-  }, [projectId, project]);
+  if (data) return <ProjectDetails project={data.project} trials={data.trials} />;
+  const missing = error instanceof DataApiError && error.status === 404;
+  return (
+    <main className="grid min-h-screen place-items-center bg-[#f7faf9] p-6 text-center text-sm dark:bg-[#0a111d]">
+      {error ? (
+        <div role="alert" className="space-y-3">
+          <p>{missing ? "This project does not exist, or it was deleted." : `The project could not be loaded. ${errorText(error)}`}</p>
+          <div className="flex justify-center gap-2">
+            {!missing && (
+              <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
+                Try again
+              </Button>
+            )}
+            <Button size="sm" variant="outline" asChild>
+              <Link to="/dashboard">Back to dashboard</Link>
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <p className="text-muted-foreground">Loading project...</p>
+      )}
+    </main>
+  );
+}
+
+function ProjectDetails({ project, trials }: ProjectData) {
+  const navigate = useNavigate();
 
   // Selected active trial to display in graphs and tables
   const [selectedTrialId, setSelectedTrialId] = useState<string>(() => {
@@ -186,14 +135,35 @@ export default function ProjectDetailsPage() {
     }
   }, [trials, selectedTrialId]);
 
+  // The list leaves out per-sample data, so the selected trial is fetched in full.
+  const selected = trials.find((t) => t.id === selectedTrialId) ?? trials[0];
+  const [fetched, setFetched] = useState<TrialRecord | null>(null);
+  const [trialError, setTrialError] = useState<string | null>(null);
+  const [trialAttempt, setTrialAttempt] = useState(0);
+  const full = isFull(selected) ? selected : fetched?.id === selected?.id ? fetched : null;
+  const missingTrialId = selected && !full ? selected.id : null;
+  useEffect(() => {
+    if (!missingTrialId) return;
+    let cancelled = false;
+    setTrialError(null);
+    fetchTrial(project.id, missingTrialId).then(
+      (t) => !cancelled && setFetched(t),
+      (err) => !cancelled && setTrialError(errorText(err)),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, missingTrialId, trialAttempt]);
+
   const activeTrial: TrialRecord | null = useMemo(() => {
-    const raw = trials.find((t) => t.id === selectedTrialId) || trials[0];
+    const raw = full;
     if (!raw) return null;
     return {
       ...raw,
-      durationSeconds: raw.durationSeconds ?? 300,
-      initialDuration: raw.initialDuration ?? 300,
+      durationSeconds: raw.durationSeconds ?? 0,
+      initialDuration: raw.initialDuration ?? 0,
       experimentalSettings: {
+        ...raw.experimentalSettings,
         mazeName: raw.experimentalSettings?.mazeName ?? project.templateName,
         mazeId: raw.experimentalSettings?.mazeId ?? project.templateId,
         templateId: raw.experimentalSettings?.templateId ?? project.templateId,
@@ -205,28 +175,31 @@ export default function ProjectDetailsPage() {
         zones: raw.experimentalSettings?.zones ?? [],
         settings: raw.experimentalSettings?.settings ?? { mode: "dark", threshold: 42, minArea: 80, fps: 30 },
         contrastMode: raw.experimentalSettings?.contrastMode ?? "Black",
-        videoSource: raw.experimentalSettings?.videoSource ?? "sample",
-        habituationDelay: raw.experimentalSettings?.habituationDelay ?? 15,
-        scaleCmPerPx: raw.experimentalSettings?.scaleCmPerPx ?? 0.12,
+        videoSource: raw.experimentalSettings?.videoSource ?? "unknown",
+        habituationDelay: raw.experimentalSettings?.habituationDelay ?? 0,
       },
       metrics: {
-        totalDistanceCm: raw.metrics?.totalDistanceCm ?? 1840,
-        totalDistanceM: raw.metrics?.totalDistanceM ?? 18.4,
-        meanSpeedCmS: raw.metrics?.meanSpeedCmS ?? 11.4,
-        maxSpeedCmS: raw.metrics?.maxSpeedCmS ?? 28.6,
-        immobilitySeconds: raw.metrics?.immobilitySeconds ?? 34,
-        immobilityPercent: raw.metrics?.immobilityPercent ?? 11,
-        mobileSeconds: raw.metrics?.mobileSeconds ?? 266,
-        boutsCount: raw.metrics?.boutsCount ?? 16,
-        zoneEntriesTotal: raw.metrics?.zoneEntriesTotal ?? 24,
-        primaryIndexLabel: raw.metrics?.primaryIndexLabel ?? "Exploration Ratio",
-        primaryIndexValue: raw.metrics?.primaryIndexValue ?? "24.6%",
+        // A missing measurement stays missing (NaN) rather than being replaced by a plausible number.
+        totalDistanceCm: raw.metrics?.totalDistanceCm ?? NaN,
+        totalDistanceM: raw.metrics?.totalDistanceM ?? NaN,
+        meanSpeedCmS: raw.metrics?.meanSpeedCmS ?? NaN,
+        maxSpeedCmS: raw.metrics?.maxSpeedCmS ?? NaN,
+        immobilitySeconds: raw.metrics?.immobilitySeconds ?? NaN,
+        immobilityPercent: raw.metrics?.immobilityPercent ?? NaN,
+        mobileSeconds: raw.metrics?.mobileSeconds ?? NaN,
+        boutsCount: raw.metrics?.boutsCount ?? NaN,
+        zoneEntriesTotal: raw.metrics?.zoneEntriesTotal ?? NaN,
+        primaryIndexLabel: raw.metrics?.primaryIndexLabel ?? "Primary endpoint",
+        primaryIndexValue: raw.metrics?.primaryIndexValue ?? "N/A",
       },
       zoneStats: Array.isArray(raw.zoneStats) ? raw.zoneStats : [],
       trajectory: Array.isArray(raw.trajectory) ? raw.trajectory : [],
       speedSeries: Array.isArray(raw.speedSeries) ? raw.speedSeries : [],
     };
-  }, [trials, selectedTrialId, project]);
+  }, [full, project]);
+
+  const cmPerPx = activeTrial?.experimentalSettings.scaleCmPerPx;
+  const caveat = activeTrial ? trialCaveat(activeTrial) : null;
 
   // Active Main Tab
   const [activeTab, setActiveTab] = useState<"graphs" | "tables" | "settings" | "trials">("graphs");
@@ -272,20 +245,21 @@ export default function ProjectDetailsPage() {
 
     // Apparatus outline
     const arena = activeTrial.experimentalSettings.arena;
-    const scaleX = w / 1280;
-    const scaleY = h / 720;
+    const { scale, dx, dy } = fitFrame(trialFrame(activeTrial), w, h);
+    const px = (x: number) => dx + x * scale;
+    const py = (y: number) => dy + y * scale;
     ctx.save();
-    ctx.translate((arena.rect.x + arena.rect.w / 2) * scaleX, (arena.rect.y + arena.rect.h / 2) * scaleY);
+    ctx.translate(px(arena.rect.x + arena.rect.w / 2), py(arena.rect.y + arena.rect.h / 2));
     ctx.rotate(((arena.rotation ?? 0) * Math.PI) / 180);
 
     ctx.strokeStyle = "rgba(255, 255, 255, 0.4)";
     ctx.lineWidth = 2;
     if (arena.shape === "circle") {
       ctx.beginPath();
-      ctx.arc(0, 0, (arena.rect.w / 2) * scaleX, 0, Math.PI * 2);
+      ctx.arc(0, 0, (Math.min(arena.rect.w, arena.rect.h) / 2) * scale, 0, Math.PI * 2);
       ctx.stroke();
     } else {
-      ctx.strokeRect((-arena.rect.w / 2) * scaleX, (-arena.rect.h / 2) * scaleY, arena.rect.w * scaleX, arena.rect.h * scaleY);
+      ctx.strokeRect((-arena.rect.w / 2) * scale, (-arena.rect.h / 2) * scale, arena.rect.w * scale, arena.rect.h * scale);
     }
     ctx.restore();
 
@@ -293,9 +267,9 @@ export default function ProjectDetailsPage() {
     const pts = activeTrial.trajectory;
     if (pts.length > 1) {
       ctx.beginPath();
-      ctx.moveTo(pts[0].x * scaleX, pts[0].y * scaleY);
+      ctx.moveTo(px(pts[0].x), py(pts[0].y));
       for (let i = 1; i < pts.length; i++) {
-        ctx.lineTo(pts[i].x * scaleX, pts[i].y * scaleY);
+        ctx.lineTo(px(pts[i].x), py(pts[i].y));
       }
       ctx.strokeStyle = "rgba(106, 180, 255, 0.85)";
       ctx.lineWidth = 2.5;
@@ -305,7 +279,7 @@ export default function ProjectDetailsPage() {
 
       // Start Marker (Green)
       ctx.beginPath();
-      ctx.arc(pts[0].x * scaleX, pts[0].y * scaleY, 6, 0, Math.PI * 2);
+      ctx.arc(px(pts[0].x), py(pts[0].y), 6, 0, Math.PI * 2);
       ctx.fillStyle = "#22c55e";
       ctx.fill();
       ctx.strokeStyle = "#ffffff";
@@ -315,7 +289,7 @@ export default function ProjectDetailsPage() {
       // End Marker (Red)
       const last = pts[pts.length - 1];
       ctx.beginPath();
-      ctx.arc(last.x * scaleX, last.y * scaleY, 6, 0, Math.PI * 2);
+      ctx.arc(px(last.x), py(last.y), 6, 0, Math.PI * 2);
       ctx.fillStyle = "#ef4444";
       ctx.fill();
       ctx.strokeStyle = "#ffffff";
@@ -343,13 +317,12 @@ export default function ProjectDetailsPage() {
     const pts = activeTrial.trajectory;
     if (pts.length === 0) return;
 
-    const scaleX = w / 1280;
-    const scaleY = h / 720;
+    const { scale, dx, dy } = fitFrame(trialFrame(activeTrial), w, h);
 
     // Accumulate heat spots
     for (const pt of pts) {
-      const px = pt.x * scaleX;
-      const py = pt.y * scaleY;
+      const px = dx + pt.x * scale;
+      const py = dy + pt.y * scale;
       const grad = ctx.createRadialGradient(px, py, 2, px, py, 28);
       grad.addColorStop(0, "rgba(255, 60, 0, 0.18)");
       grad.addColorStop(0.4, "rgba(255, 200, 0, 0.08)");
@@ -364,8 +337,9 @@ export default function ProjectDetailsPage() {
   // Export CSV Handler
   const handleExportCSV = () => {
     if (!activeTrial) return;
-    const rows = [
+    const rows: (string | number | null)[][] = [
       ["aMaze Experimental Protocol & Trial Results Report"],
+      ...(caveat ? [["WARNING", CAVEATS[caveat]]] : []),
       ["Project Name", project.name],
       ["Project ID", project.id],
       ["Paradigm / Maze", activeTrial.mazeName],
@@ -380,7 +354,7 @@ export default function ProjectDetailsPage() {
       ["Max Speed (cm/s)", activeTrial.metrics.maxSpeedCmS],
       ["Immobility Duration (s)", activeTrial.metrics.immobilitySeconds],
       ["Immobility Percent (%)", activeTrial.metrics.immobilityPercent],
-      ["Movement Bouts Count", activeTrial.metrics.boutsCount],
+      ["Immobility Bouts Count", activeTrial.metrics.boutsCount],
       ["Total Zone Crossings", activeTrial.metrics.zoneEntriesTotal],
       [activeTrial.metrics.primaryIndexLabel, activeTrial.metrics.primaryIndexValue],
       [],
@@ -398,14 +372,7 @@ export default function ProjectDetailsPage() {
       ]),
     ];
 
-    const csvContent = "data:text/csv;charset=utf-8," + rows.map((e) => e.join(",")).join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `${project.name.replace(/\s+/g, "_")}_Trial_${activeTrial.animalNumber}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvTable(`${project.name.replace(/\s+/g, "_")}_Trial_${activeTrial.animalNumber}`, rows);
     toast.success("CSV export generated successfully!");
   };
 
@@ -415,6 +382,7 @@ export default function ProjectDetailsPage() {
     const exportPayload = {
       project,
       trial: activeTrial,
+      ...(caveat ? { warning: CAVEATS[caveat] } : {}),
       exportedAt: new Date().toISOString(),
     };
     const jsonStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(exportPayload, null, 2));
@@ -565,6 +533,31 @@ export default function ProjectDetailsPage() {
         </div>
 
         {/* -------------------------------------------------------------------- */}
+        {/* DATA CAVEATS / EMPTY STATE                                           */}
+        {/* -------------------------------------------------------------------- */}
+        {caveat && (
+          <p role="alert" className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
+            {CAVEATS[caveat]}
+          </p>
+        )}
+        {!activeTrial && (
+          <p className="rounded-xl border border-dashed border-[#ccd5e6] px-4 py-10 text-center text-sm text-muted-foreground dark:border-white/10">
+            {!selected ? (
+              "No trials recorded yet. Choose Record New Trial to add the first one."
+            ) : trialError ? (
+              <>
+                This trial could not be loaded. {trialError}{" "}
+                <button type="button" onClick={() => setTrialAttempt((n) => n + 1)} className="font-semibold underline">
+                  Try again
+                </button>
+              </>
+            ) : (
+              "Loading trial..."
+            )}
+          </p>
+        )}
+
+        {/* -------------------------------------------------------------------- */}
         {/* KPI STAT CARDS ROW                                                   */}
         {/* -------------------------------------------------------------------- */}
         {activeTrial && (
@@ -611,9 +604,9 @@ export default function ProjectDetailsPage() {
               </p>
             </div>
 
-            {/* Active Bouts */}
+            {/* Immobility Bouts */}
             <div className="rounded-xl border border-[#ccd5e6] bg-white p-3.5 shadow-2xs dark:border-white/[0.08] dark:bg-[#101827]">
-              <span className="text-[11px] font-semibold text-muted-foreground uppercase font-mono">Locomotor Bouts</span>
+              <span className="text-[11px] font-semibold text-muted-foreground uppercase font-mono">Immobility Bouts</span>
               <div className="mt-1 flex items-baseline gap-1">
                 <span className="text-2xl font-bold tracking-tight text-[#2a5ed3] dark:text-[#6ab4ff]">
                   {activeTrial.metrics.boutsCount}
@@ -931,10 +924,11 @@ export default function ProjectDetailsPage() {
                       const totalDist = activeTrial.metrics.totalDistanceM;
                       const maxT = activeTrial.durationSeconds;
                       const coords: [number, number][] = [];
-                      for (const p of pts) {
-                        acc += (p.speed * 0.5) / 100;
+                      for (const [i, p] of pts.entries()) {
+                        const dt = i > 0 ? p.t - pts[i - 1].t : 0;
+                        if (dt <= MAX_GAP_S) acc += (p.speed * dt) / 100;
                         const x = 30 + (Math.max(0, Math.min(p.t, maxT)) / maxT) * 450;
-                        const y = 160 - (Math.min(totalDist, acc) / Math.max(1, totalDist)) * 140;
+                        const y = 160 - (Math.min(totalDist, acc) / (totalDist || 1)) * 140;
                         coords.push([x, y]);
                       }
                       const pathStr = coords.map((c, i) => `${i === 0 ? "M" : "L"} ${c[0]} ${c[1]}`).join(" ");
@@ -1065,11 +1059,11 @@ export default function ProjectDetailsPage() {
                       <td className="px-4 py-3 font-sans text-xs">Behavioral arrest indicative of anxiety or habituation</td>
                     </tr>
                     <tr>
-                      <td className="px-4 py-3 font-semibold text-foreground">Active Locomotor Bouts</td>
+                      <td className="px-4 py-3 font-semibold text-foreground">Immobility Bouts</td>
                       <td className="px-4 py-3 font-bold text-[#2a5ed3] dark:text-[#6ab4ff]">{activeTrial.metrics.boutsCount}</td>
                       <td className="px-4 py-3 text-muted-foreground">bouts</td>
-                      <td className="px-4 py-3 text-muted-foreground">12 – 28 bouts</td>
-                      <td className="px-4 py-3 font-sans text-xs">Discrete episodes of purposeful exploration</td>
+                      <td className="px-4 py-3 text-muted-foreground">—</td>
+                      <td className="px-4 py-3 font-sans text-xs">Separate still periods of at least 1 s below 2 cm/s</td>
                     </tr>
                     <tr>
                       <td className="px-4 py-3 font-semibold text-foreground">Total Arena Zone Crossings</td>
@@ -1124,7 +1118,7 @@ export default function ProjectDetailsPage() {
                         <td className="px-4 py-3 text-center font-bold text-[#2a5ed3] dark:text-[#6ab4ff]">{z.dwellPercent}%</td>
                         <td className="px-4 py-3 text-center">{z.firstEntryLatency !== null ? `${z.firstEntryLatency}s` : "None"}</td>
                         <td className="px-4 py-3 text-center">{z.meanSpeed ?? "—"}</td>
-                        <td className="px-4 py-3 text-right">{z.distanceCm ? `${z.distanceCm} cm` : "—"}</td>
+                        <td className="px-4 py-3 text-right">{z.distanceCm !== undefined ? `${z.distanceCm} cm` : "—"}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1163,7 +1157,9 @@ export default function ProjectDetailsPage() {
                 <div className="flex justify-between py-1 border-b border-muted/10">
                   <dt className="text-muted-foreground font-sans">Calibrated Physical Dimensions:</dt>
                   <dd className="text-foreground font-bold">
-                    {Math.round(activeTrial.experimentalSettings.arena.rect.w * 0.1)} × {Math.round(activeTrial.experimentalSettings.arena.rect.h * 0.1)} cm
+                    {cmPerPx
+                      ? `${(activeTrial.experimentalSettings.arena.rect.w * cmPerPx).toFixed(1)} × ${(activeTrial.experimentalSettings.arena.rect.h * cmPerPx).toFixed(1)} cm`
+                      : "Not recorded"}
                   </dd>
                 </div>
                 <div className="flex justify-between py-1 border-b border-muted/10">
@@ -1172,7 +1168,7 @@ export default function ProjectDetailsPage() {
                 </div>
                 <div className="flex justify-between py-1">
                   <dt className="text-muted-foreground font-sans">Spatial Scale Factor:</dt>
-                  <dd className="text-[#2a5ed3] dark:text-[#6ab4ff] font-bold">1 px = 0.10 cm (10 px/cm)</dd>
+                  <dd className="text-[#2a5ed3] dark:text-[#6ab4ff] font-bold">{cmPerPx ? `1 px = ${cmPerPx.toFixed(3)} cm (${(1 / cmPerPx).toFixed(2)} px/cm)` : "Not recorded"}</dd>
                 </div>
               </dl>
             </div>

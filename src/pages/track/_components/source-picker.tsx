@@ -54,7 +54,7 @@ export default function SourcePicker({ error, onUpload, onDropFile, onCamera, on
       <div className="space-y-1 text-center">
         <h1 className="text-2xl font-semibold tracking-tight">Start a tracking session</h1>
         <p className="text-sm text-muted-foreground">
-          Choose a video source. Everything is processed on your computer and never uploaded.
+          Choose a video source. The video is processed on your computer and never uploaded. Only the results you save are stored in your account.
         </p>
       </div>
       {error && (

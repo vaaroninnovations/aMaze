@@ -73,7 +73,7 @@ export default function PrivacyPolicyPage() {
                 Session &amp; Calibration State
               </h3>
               <p className="text-xs text-[#596780] dark:text-[#92a1bb] mt-1 leading-normal">
-                HMAC-SHA256 signed session tokens stored in secure, HTTP-only cookies; local browser storage used strictly for UI theme preferences and last active arena scale calibrations.
+                HMAC-SHA256 signed session tokens stored in secure, HTTP-only cookies; local browser storage used for your theme, preferences and the experiment details you last entered.
               </p>
             </div>
           </div>
@@ -83,10 +83,10 @@ export default function PrivacyPolicyPage() {
         <section className="mb-8">
           <h2 className="flex items-center gap-2 text-xl font-semibold tracking-tight text-[#1d293e] dark:text-[#e8eefa]">
             <Cpu className="size-5 text-[#2a5ed3] dark:text-[#71b8ff]" />
-            3. On-Device &amp; Private Server Processing
+            3. On-Device Processing and Stored Results
           </h2>
           <p className="text-sm leading-relaxed text-[#525e74] dark:text-[#96a2b7] mt-2">
-            Behavioral analysis, adaptive background subtraction, and ellipse posture modeling execute either inside your browser client (HTML5 Canvas + WebAssembly) or on your private self-hosted Express instance. No streaming video frames are transmitted to foreign unauthenticated servers.
+            Behavioral analysis, adaptive background subtraction, and ellipse posture modeling run inside your browser. Your videos are not uploaded. When you save a trial, its results (movement track, speed, zone measures, settings, animal and group labels, and notes) are stored with your project in the aMaze database on AltVivo servers, available only to your account.
           </p>
         </section>
 
@@ -101,9 +101,9 @@ export default function PrivacyPolicyPage() {
           </p>
           <ul className="list-disc pl-5 mt-2 space-y-1 text-sm text-[#525e74] dark:text-[#96a2b7]">
             <li>Encrypted transport via TLS 1.3 for all web traffic and API endpoints.</li>
-            <li>Atomic file locking for local JSON stores to prevent data corruption during simultaneous trial recordings.</li>
+            <li>Projects and trials are kept in a dedicated database, separate from other AltVivo applications, with encrypted backups.</li>
             <li>No third-party trackers, marketing cookies, or external ad scripts are embedded within the application.</li>
-            <li>Isolated containerized execution through Docker and PM2 process sandboxing.</li>
+            <li>Isolated containerized execution through Docker.</li>
           </ul>
         </section>
 
@@ -117,7 +117,7 @@ export default function PrivacyPolicyPage() {
             In accordance with the EU General Data Protection Regulation (GDPR) and international research data governance frameworks:
           </p>
           <ul className="list-disc pl-5 mt-2 space-y-1 text-sm text-[#525e74] dark:text-[#96a2b7]">
-            <li><strong>Right to Erasure:</strong> You can purge your projects, trials, and uploaded videos at any time with instantaneous physical removal from disk.</li>
+            <li><strong>Right to Erasure:</strong> You can delete your projects and their trials at any time. A deleted project can be restored for 30 days and is then permanently erased; copies in encrypted backups disappear as those backups expire.</li>
             <li><strong>Right to Portability:</strong> Export all raw time-series data, metrics, and zone events in open formats (CSV, Excel, JSON).</li>
             <li><strong>Data Retention:</strong> Data remains stored only for as long as your self-hosted database or account remains active.</li>
           </ul>

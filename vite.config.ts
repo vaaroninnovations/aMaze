@@ -5,8 +5,10 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   server: {
-    host: "0.0.0.0",
+    host: "127.0.0.1",
     port: 5173,
+    // Projects and trials: start the local database service with `npm run dev` in api/.
+    proxy: { "/api/v1": { target: "http://127.0.0.1:8090", headers: { origin: "http://127.0.0.1:5173" } } },
   },
   plugins: [react(), tailwindcss()],
   resolve: {

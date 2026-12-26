@@ -63,6 +63,30 @@ describe("summarize", () => {
     expect(s.totalDistance).toBe(0);
     expect(s.immobileTime).toBe(2);
   });
+
+  it.each([2, 5, 10, 12, 15, 20, 25, 30])("measures slow walking the same at %i fps", (fps) => {
+    // 4 cm/s for 10 s at 10 px/cm.
+    const track = Array.from({ length: fps * 10 + 1 }, (_, i) => pt(i / fps, (i / fps) * 40, 0));
+    const s = summarize(track, [], 10);
+    expect(s.totalDistance).toBeCloseTo(40, 5);
+    expect(s.meanSpeed).toBeCloseTo(4, 5);
+    expect(s.maxSpeed).toBeCloseTo(4, 5);
+    expect(s.immobileTime).toBe(0);
+  });
+
+  it("still ignores detection jitter of a motionless animal at 30 fps", () => {
+    const track = Array.from({ length: 301 }, (_, i) => pt(i / 30, 50 + (i % 2) * 0.8, 50));
+    const s = summarize(track, zones, 10);
+    expect(s.totalDistance).toBe(0);
+    expect(s.mobileTime).toBe(0);
+  });
+
+  it("does not credit tracking loss to a zone or to immobility", () => {
+    const s = summarize([pt(0, 50, 50), pt(0.5, 50, 50), pt(30, 50, 50), pt(30.5, 50, 50)], zones, 10);
+    expect(s.zones.find((z) => z.id === "center")?.time).toBeCloseTo(1, 5);
+    expect(s.immobileTime).toBeCloseTo(1, 5);
+    expect(s.duration).toBe(30.5);
+  });
 });
 
 describe("vision", () => {
