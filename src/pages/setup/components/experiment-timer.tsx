@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
+import { mazeWidthCm } from "@/lib/experiments/protocol.ts";
 import type { AnimalCardData } from "./animal-stack.tsx";
 import type { MazeConfig } from "./maze-coverflow.tsx";
 
@@ -188,7 +189,7 @@ export default function ExperimentTimer({
             <div className="flex items-center justify-between text-xs">
               <span className="text-muted-foreground">Arena Sizing:</span>
               <span className="font-mono text-[11px] font-semibold text-[#2a5ed3] dark:text-[#6ab4ff]">
-                Standard {selectedSpecies}
+                Standard {selectedSpecies} · {mazeWidthCm(selectedMaze.id, selectedSpecies)} cm wide
               </span>
             </div>
 
@@ -233,7 +234,7 @@ export default function ExperimentTimer({
               className="w-full border border-[#2a5ed3] bg-[#2a5ed3] py-6 text-sm font-bold text-white shadow-lg hover:bg-[#2752ba] dark:border-[#6ab4ff]/30 dark:bg-[#52a7ff] dark:text-[#0a1222] dark:hover:bg-[#76baff]"
             >
               <Play className="mr-2 size-4 fill-current stroke-none" />
-              Launch Experimental Page <ArrowRight className="ml-2 size-4" />
+              Choose Video or Camera <ArrowRight className="ml-2 size-4" />
             </Button>
           </div>
         </div>

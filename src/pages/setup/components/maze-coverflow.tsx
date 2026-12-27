@@ -110,6 +110,7 @@ export const MAZE_LIST: MazeConfig[] = [
 ];
 
 interface MazeCoverflowProps {
+  initialMazeId?: MazeTypeId;
   initialSpecies?: "Mouse" | "Rat";
   initialColor?: "White" | "Black";
   onSelectMaze: (maze: MazeConfig, species: "Mouse" | "Rat", color: "White" | "Black") => void;
@@ -118,13 +119,14 @@ interface MazeCoverflowProps {
 }
 
 export default function MazeCoverflow({
+  initialMazeId,
   initialSpecies = "Mouse",
   initialColor = "White",
   onSelectMaze,
   onProceed,
   onBack,
 }: MazeCoverflowProps) {
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(() => Math.max(0, MAZE_LIST.findIndex((m) => m.id === initialMazeId)));
 
   // Per-card options state: Species (Mouse/Rat) and Color Contrast (White/Black)
   const [speciesState, setSpeciesState] = useState<"Mouse" | "Rat">(initialSpecies);

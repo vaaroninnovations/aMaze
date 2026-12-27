@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button.tsx";
 import { Progress } from "@/components/ui/progress.tsx";
 import { Slider } from "@/components/ui/slider.tsx";
 import { summarize } from "@/lib/tracking/metrics.ts";
-import type { TemplateId } from "@/lib/tracking/types.ts";
+import { describeProtocol, readProtocol, resolveTemplate } from "@/lib/experiments/protocol.ts";
+import type { TrialInfo } from "@/lib/experiments/trial-info.ts";
 import type { Detection } from "@/lib/tracking/vision.ts";
 import ArenaPanel from "./_components/arena-panel.tsx";
 import ArenaViewport from "@/components/tracking/arena-viewport.tsx";
@@ -27,54 +28,33 @@ import { VIDEO_ACCEPT } from "./_lib/convert-video.ts";
 import { formatClock } from "./_lib/camera-source.ts";
 
 export default function TrackPage() {
-  const s = useTrackingSession();
+  const [searchParams] = useSearchParams();
+  // What was planned in setup; read once, so it stays the same for this visit.
+  const [protocol] = useState(() => readProtocol(searchParams));
+  const s = useTrackingSession(protocol);
   const fileRef = useRef<HTMLInputElement>(null);
   const [probe, setProbe] = useState<Detection | null>(null);
   const live = useLiveTracking(s);
   const trialInfo = useTrialInfo();
-  const [searchParams] = useSearchParams();
   const demoParam = searchParams.get("demo");
-  const mazeParam = searchParams.get("maze") || searchParams.get("template");
   const projectIdParam = searchParams.get("projectId");
-  const speciesParam = searchParams.get("species") || searchParams.get("animal");
   const groupParam = searchParams.get("group");
-
-  const resolvedTemplate = useMemo<TemplateId | undefined>(() => {
-    if (demoParam && demoParam !== "1") return demoParam as TemplateId;
-    if (!mazeParam) return undefined;
-    const lower = mazeParam.toLowerCase().replace(/_/g, "-");
-    if (lower.includes("water") || lower.includes("morris")) return "water-maze";
-    if (lower.includes("elevated") || lower.includes("plus") || lower === "epm") return "elevated-plus";
-    if (lower.includes("y-maze") || lower.includes("y_maze") || lower === "ym") return "y-maze";
-    if (lower.includes("barnes")) return "barnes-maze";
-    if (lower.includes("radial")) return "radial-arm";
-    if (lower.includes("novel") || lower.includes("nor")) return "novel-object";
-    if (lower.includes("light") || lower.includes("dark") || lower === "ldt") return "light-dark";
-    if (lower.includes("chamber") || lower.includes("social")) return "three-chamber";
-    if (lower.includes("open") || lower.includes("field") || lower === "oft") return "open-field";
-    return undefined;
-  }, [demoParam, mazeParam]);
-
   const { load } = s;
 
-  // Auto-load demo scene if requested or if launched from setup
+  // Links to a demo scene open it directly. Coming from setup, the user picks their own video or camera.
   useEffect(() => {
-    if (resolvedTemplate || demoParam !== null) {
-      void load("demo", undefined, resolvedTemplate || "open-field");
-    }
+    if (demoParam !== null) void load("demo", undefined, resolveTemplate(demoParam) ?? protocol.templateId ?? "open-field");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on mount only
   }, []);
 
-  // Pre-fill bench-sheet details from URL/setup parameters
+  // Pre-fill bench-sheet details from the address
   useEffect(() => {
-    const patch: Record<string, string> = {};
-    if (speciesParam && !trialInfo.info.animalNo) patch.animalNo = speciesParam;
+    const patch: Partial<TrialInfo> = {};
     if (groupParam && !trialInfo.info.group) patch.group = groupParam;
     if (projectIdParam && !trialInfo.info.experimentNo) patch.experimentNo = projectIdParam;
-    if (Object.keys(patch).length > 0) {
-      trialInfo.update(patch);
-    }
-  }, [speciesParam, groupParam, projectIdParam]);
+    if (Object.keys(patch).length > 0) trialInfo.update(patch);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the address changes
+  }, [groupParam, projectIdParam]);
 
   const summary = useMemo(
     () => (s.track.length > 1 ? summarize(s.track, s.zones, s.pxPerCm) : null),
@@ -94,13 +74,13 @@ export default function TrackPage() {
   };
 
   const openCamera = () => {
-    if (live.running) return;
+    if (live.busy) return;
     setProbe(null);
     live.clearRecording();
     void s.load("camera");
   };
 
-  const editable = s.status === "ready" || s.status === "done";
+  const editable = (s.status === "ready" || s.status === "done") && !live.busy;
   const duration = s.source?.duration ?? 0;
   const analyticsData: AnalyticsData = {
     track: s.track,
@@ -131,13 +111,13 @@ export default function TrackPage() {
             e.target.value = "";
           }}
         />
-        <DemoMenu onSelect={(id) => void s.load("demo", undefined, id)} disabled={live.running}>
+        <DemoMenu onSelect={(id) => void s.load("demo", undefined, id)} disabled={live.busy}>
           <span className="hidden sm:inline">Demo video</span>
         </DemoMenu>
-        <Button size="sm" variant="secondary" onClick={openCamera} disabled={live.running || s.isLive}>
+        <Button size="sm" variant="secondary" onClick={openCamera} disabled={live.busy || s.isLive}>
           <Camera /> <span className="hidden sm:inline">Use camera</span>
         </Button>
-        <Button size="sm" onClick={() => fileRef.current?.click()} disabled={live.running}>
+        <Button size="sm" onClick={() => fileRef.current?.click()} disabled={live.busy}>
           <Upload /> <span className="hidden sm:inline">Upload video</span>
         </Button>
       </AppHeader>
@@ -156,6 +136,7 @@ export default function TrackPage() {
         ) : s.status === "empty" ? (
           <SourcePicker
             error={s.error}
+            plan={describeProtocol(protocol)}
             onUpload={() => fileRef.current?.click()}
             onDropFile={onFile}
             onCamera={openCamera}
@@ -198,6 +179,14 @@ export default function TrackPage() {
                     onSelect: s.setSelectedZoneId,
                   }}
                 />
+                {live.countdown !== null && (
+                  <div role="timer" className="pointer-events-none absolute inset-0 grid place-items-center rounded-lg bg-background/40">
+                    <div className="rounded-xl bg-background/90 px-8 py-5 text-center shadow-lg">
+                      <p className="text-sm font-medium">Habituation: tracking starts in</p>
+                      <p className="font-mono text-5xl font-bold tabular-nums">{live.countdown}</p>
+                    </div>
+                  </div>
+                )}
                 {s.status === "preparing" && (
                   <div className="absolute inset-0 grid place-items-center rounded-lg bg-background/80 backdrop-blur-sm">
                     <div className="w-64 space-y-2 text-center">
@@ -244,7 +233,7 @@ export default function TrackPage() {
             </div>
             <aside className="space-y-4">
               <TrialInfoPanel state={trialInfo} />
-              {s.isLive && <LivePanel s={s} live={live} onReview={onFile} />}
+              {s.isLive && <LivePanel s={s} live={live} protocol={protocol} onReview={onFile} />}
               <ArenaPanel s={s} disabled={!editable} />
               <DetectionPanel s={s} onProbe={() => void handleProbe()} />
             </aside>

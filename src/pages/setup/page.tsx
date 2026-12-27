@@ -19,20 +19,24 @@ import ExperimentTimer from "./components/experiment-timer.tsx";
 import ThemeToggle from "@/components/theme-toggle.tsx";
 import SiteFooter from "@/components/site-footer.tsx";
 import { Button } from "@/components/ui/button.tsx";
+import { mazeForProject, trackingUrl } from "@/lib/experiments/protocol.ts";
 
 type SetupStep = "animal" | "maze" | "timer";
 
 export default function ExperimentalSetupPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const projectId = searchParams.get("projectId") || "proj-active";
+  const projectId = searchParams.get("projectId");
+  const projectTemplate = searchParams.get("template");
 
   // Step state
   const [currentStep, setCurrentStep] = useState<SetupStep>("animal");
 
   // Selected State
   const [selectedAnimal, setSelectedAnimal] = useState<AnimalCardData>(ANIMAL_CARDS[0]);
-  const [selectedMaze, setSelectedMaze] = useState<MazeConfig>(MAZE_LIST[0]);
+  const [selectedMaze, setSelectedMaze] = useState<MazeConfig>(
+    () => MAZE_LIST.find((m) => m.id === mazeForProject(projectTemplate)) ?? MAZE_LIST[0],
+  );
   const [species, setSpecies] = useState<"Mouse" | "Rat">("Rat");
   const [colorContrast, setColorContrast] = useState<"White" | "Black">("White");
 
@@ -53,26 +57,21 @@ export default function ExperimentalSetupPage() {
     setColorContrast(chosenColor);
   }, []);
 
-  // Launch into the Experimental tracking page!
+  // The tracking page reads the whole setup from its address, so it survives a reload.
   const handleLaunchExperiment = (durationSeconds: number, habituationDelay: number) => {
-    // Save trial configuration to localStorage for experimental session
-    const setupData = {
-      projectId,
-      animal: selectedAnimal,
-      maze: selectedMaze,
-      species,
-      colorContrast,
-      durationSeconds,
-      habituationDelay,
-      startedAt: new Date().toISOString(),
-    };
-    localStorage.setItem("amaze:active_trial_setup", JSON.stringify(setupData));
-
-    toast.success("Experimental Protocol Configured!", {
-      description: `Entering tracking suite for ${selectedMaze.name} with ${selectedAnimal.name}.`,
+    toast.success("Setup ready", {
+      description: `${selectedMaze.name}, ${species.toLowerCase()}. Now choose your video or camera.`,
     });
-
-    navigate(`/experiment/run?projectId=${projectId}&maze=${selectedMaze.id}&species=${species}&duration=${durationSeconds}`);
+    navigate(
+      trackingUrl({
+        projectId,
+        mazeId: selectedMaze.id,
+        projectTemplate,
+        species,
+        durationSeconds,
+        habituationSeconds: habituationDelay,
+      }),
+    );
   };
 
   return (
@@ -168,6 +167,7 @@ export default function ExperimentalSetupPage() {
 
         {currentStep === "maze" && (
           <MazeCoverflow
+            initialMazeId={selectedMaze.id}
             initialSpecies={species}
             initialColor={colorContrast}
             onSelectMaze={handleMazeSelect}

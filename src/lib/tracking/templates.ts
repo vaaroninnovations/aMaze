@@ -4,6 +4,7 @@ import {
   pieSlice,
   rectCenter,
   rectPolygon,
+  ringSector,
   rotatePoint,
 } from "./geometry.ts";
 import type { Arena, ArenaShape, Point, TemplateId, TemplateParams, Zone } from "./types.ts";
@@ -210,6 +211,34 @@ export const TEMPLATES: TemplateDef[] = [
       );
       const mid = angleOf(escapeIdx);
       return [...holes, zone("target-quadrant", "Target quadrant", pieSlice(c, r, mid - 45, mid + 45))];
+    },
+  },
+  {
+    id: "zero-maze",
+    name: "Elevated zero maze",
+    short: "EZM",
+    description: "Ring-shaped track with two open and two closed quadrants.",
+    shape: "circle",
+    sizeLabel: "Track width",
+    sizeRange: [0.05, 0.3],
+    defaultSize: 0.11,
+    variants: [
+      { id: "zero-open-ns", label: "Open quadrants north/south" },
+      { id: "zero-open-ew", label: "Open quadrants east/west" },
+    ],
+    build: ({ rect }, p) => {
+      const c = rectCenter(rect);
+      const d = Math.min(rect.w, rect.h);
+      const openNS = p.variant !== "zero-open-ew";
+      const sides: [string, number, boolean][] = [
+        ["N", -90, openNS],
+        ["E", 0, !openNS],
+        ["S", 90, openNS],
+        ["W", 180, !openNS],
+      ];
+      return sides.map(([side, mid, open]) =>
+        zone(`quadrant-${side.toLowerCase()}`, `${open ? "Open" : "Closed"} quadrant ${side}`, ringSector(c, d / 2, d / 2 - d * p.size, mid - 45, mid + 45)),
+      );
     },
   },
   {

@@ -57,6 +57,8 @@ export interface TrialRecord {
     videoSource: string;
     uploadedFileName?: string | null;
     habituationDelay: number;
+    /** The camera or maze was knocked while this trial was recorded. */
+    cameraMoved?: boolean;
     scaleCmPerPx?: number;
     /** Pixel size of the frame that arena, zones and trajectory coordinates refer to. */
     frame?: { w: number; h: number };
@@ -375,11 +377,12 @@ export function getSampleProject(projectId: string): { project: ProjectItem; tri
 /**
  * Why a trial's numbers must not be used as results, or null for a real measurement.
  * "simulated" covers a removed page that saved random speeds and distances for any video,
- * "demo" the built-in animated scenes.
+ * "demo" the built-in animated scenes, "moved" real recordings during which the camera was knocked.
  */
-export function trialCaveat(trial: TrialRecord): "sample" | "simulated" | "demo" | null {
+export function trialCaveat(trial: TrialRecord): "sample" | "simulated" | "demo" | "moved" | null {
   if (isSampleTrialId(trial.id, trial.projectId)) return "sample";
   if (trial.experimentalSettings.videoSource === "demo") return "demo";
+  if (trial.experimentalSettings.cameraMoved) return "moved";
   return ["upload", "live", "sample", "benchmark"].includes(trial.experimentalSettings.videoSource) ? "simulated" : null;
 }
 

@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils.ts";
 
 type Props = {
   error: string | null;
+  /** What was planned in setup, if the user came from there. */
+  plan: string | null;
   onUpload: () => void;
   onDropFile: (file: File | undefined) => void;
   onCamera: () => void;
@@ -48,7 +50,7 @@ function SourceOption({ icon, title, description, action, onClick, onDrop }: Opt
 }
 
 /** First screen of the workspace: choose where the behavior video comes from. */
-export default function SourcePicker({ error, onUpload, onDropFile, onCamera, onDemo }: Props) {
+export default function SourcePicker({ error, plan, onUpload, onDropFile, onCamera, onDemo }: Props) {
   return (
     <div className="mx-auto mt-10 max-w-3xl space-y-6">
       <div className="space-y-1 text-center">
@@ -57,6 +59,11 @@ export default function SourcePicker({ error, onUpload, onDropFile, onCamera, on
           Choose a video source. The video is processed on your computer and never uploaded. Only the results you save are stored in your account.
         </p>
       </div>
+      {plan && (
+        <p className="rounded-lg border border-primary/30 bg-primary/5 px-4 py-2.5 text-center text-sm">
+          <span className="font-medium">Your setup:</span> {plan}
+        </p>
+      )}
       {error && (
         <p className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-2 text-center text-sm text-destructive">
           {error}

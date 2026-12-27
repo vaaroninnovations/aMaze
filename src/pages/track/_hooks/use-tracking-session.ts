@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { arenaPolygon, pointInPolygon } from "@/lib/tracking/geometry.ts";
-import { buildZones, defaultParams } from "@/lib/tracking/templates.ts";
-import { alignArena, arenaMoved, blendArena, detectMaze, templateFor, type MazeDetection } from "@/lib/tracking/maze-detect.ts";
+import type { Protocol } from "@/lib/experiments/protocol.ts";
+import { buildZones, defaultParams, getTemplate } from "@/lib/tracking/templates.ts";
+import { alignArena, arenaMoved, blendArena, createMovementMonitor, detectMaze, fitArenaToTemplate, MIN_CONFIDENCE, templateFor, type MazeDetection } from "@/lib/tracking/maze-detect.ts";
 import { applyZoneEdits, type ZoneEdit, type ZoneEdits } from "@/lib/tracking/zone-edits.ts";
 import type {
   Arena,
@@ -33,16 +35,24 @@ function makeCanvas(d: Dims) {
   return { canvas, ctx };
 }
 
-export function useTrackingSession() {
+/** Real width of the arena in the built-in demo scenes. */
+const DEMO_CM = 40;
+
+export function useTrackingSession(protocol: Protocol) {
+  const firstTemplate = protocol.templateId ?? "open-field";
   const [source, setSource] = useState<FrameSource | null>(null);
   const [dims, setDims] = useState<Dims>({ w: 480, h: 360 });
   const [status, setStatus] = useState<SessionStatus>("empty");
   const [error, setError] = useState<string | null>(null);
   const [background, setBackground] = useState<Gray | null>(null);
   const [arena, setArena] = useState<Arena | null>(null);
-  const [templateId, setTemplateIdState] = useState<TemplateId>("open-field");
-  const [params, setParams] = useState<TemplateParams>(defaultParams("open-field"));
-  const [arenaCm, setArenaCm] = useState(40);
+  const [templateId, setTemplateIdState] = useState<TemplateId>(firstTemplate);
+  const [params, setParams] = useState<TemplateParams>(defaultParams(firstTemplate));
+  const [arenaCm, setArenaCm] = useState(protocol.widthCm ?? DEMO_CM);
+  // Uploaded videos: analyze only this much from the start (null = the whole video).
+  const [limitSeconds, setLimitSeconds] = useState<number | null>(protocol.durationSeconds);
+  // How the last live trial was run; stored with it.
+  const [liveTrial, setLiveTrial] = useState<{ habituation: number; cameraMoved: boolean } | null>(null);
   // Per-zone drag adjustments on top of the template layout.
   const [zoneEdits, setZoneEdits] = useState<ZoneEdits>({});
   const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
@@ -62,6 +72,12 @@ export function useTrackingSession() {
 
   const work = useRef<ReturnType<typeof makeCanvas> | null>(null);
   const cancelRef = useRef(false);
+  // The test planned in setup. Detection then only finds the arena; it never swaps the test.
+  const plannedTemplate = useRef(protocol.templateId);
+  // The real width, kept aside while a demo scene (which has its own) is open.
+  const realCm = useRef<number | null>(null);
+  // The arena must not move while a trial is recorded: every sample is scored against the same zones.
+  const arenaLocked = useRef(false);
 
   const zones = useMemo(
     () => (arena ? applyZoneEdits(buildZones(templateId, arena, params), zoneEdits, arena.rect, arena.rotation) : []),
@@ -111,11 +127,32 @@ export function useTrackingSession() {
     resetZoneEdits();
   }, [resetZoneEdits]);
 
+  /** Choosing a test by hand replaces the one planned in setup. */
+  const chooseTemplate = useCallback(
+    (id: TemplateId) => {
+      if (plannedTemplate.current) plannedTemplate.current = id;
+      setTemplateId(id);
+    },
+    [setTemplateId],
+  );
+
   /** Fits arena, template and arm width to a maze detection. Falls back to the plain arena guess. */
   const applyDetection = useCallback(
     (img: Gray, keepTemplate: TemplateId | null) => {
-      const det = detectMaze(img);
+      const planned = plannedTemplate.current;
+      const det = detectMaze(img, planned ?? keepTemplate);
       setMazeDetection(det);
+      if (planned) {
+        setArena(fitArenaToTemplate(det?.arena ?? detectArena(img), planned));
+        setTemplateIdState(planned);
+        setParams((cur) => {
+          // Variant ids are unique per template, so a foreign one means these are another test's settings.
+          const own = getTemplate(planned).variants.some((v) => v.id === cur.variant);
+          const base = own ? cur : defaultParams(planned);
+          return det?.kind === planned && det.size !== undefined ? { ...base, size: det.size } : base;
+        });
+        return;
+      }
       if (!det) {
         setArena(detectArena(img));
         return;
@@ -136,7 +173,7 @@ export function useTrackingSession() {
   );
 
   const prepare = useCallback(
-    async (src: FrameSource) => {
+    async (src: FrameSource, keepTemplate: TemplateId | null = null) => {
       const scale = Math.min(1, WORK_MAX_W / src.width);
       const d = { w: Math.round(src.width * scale), h: Math.round(src.height * scale) };
       work.current = makeCanvas(d);
@@ -162,7 +199,7 @@ export function useTrackingSession() {
         setArena({ ...src.preset.arena, rect: { x: x * k, y: y * k, w: w * k, h: h * k } });
         setTemplateId(src.preset.templateId);
       } else {
-        applyDetection(bg, null);
+        applyDetection(bg, keepTemplate);
       }
       await grabFrame(src, 0);
       setCurrentTime(0);
@@ -180,6 +217,8 @@ export function useTrackingSession() {
       setTrack([]);
       setArena(null);
       setBackground(null);
+      setLiveTrial(null);
+      arenaLocked.current = false;
       try {
         const src =
           kind === "demo"
@@ -190,7 +229,13 @@ export function useTrackingSession() {
                   setStatus("converting");
                   setProgress(p);
                 });
-        if (kind === "demo") setArenaCm(40);
+        if (kind === "demo") {
+          realCm.current ??= arenaCm;
+          setArenaCm(DEMO_CM);
+        } else if (realCm.current !== null) {
+          setArenaCm(realCm.current);
+          realCm.current = null;
+        }
         setSource(src);
         await prepare(src);
       } catch (e) {
@@ -199,7 +244,7 @@ export function useTrackingSession() {
         setError(kind === "camera" ? describeCameraError(e) : e instanceof Error ? e.message : "Could not open this file.");
       }
     },
-    [source, prepare],
+    [source, prepare, arenaCm],
   );
 
   /** Closes the current video and returns to the source picker. */
@@ -241,7 +286,7 @@ export function useTrackingSession() {
     setStatus("tracking");
     setTrack([]);
     const step = 1 / settings.fps;
-    const total = Math.floor(source.duration / step);
+    const total = Math.floor(Math.min(source.duration, limitSeconds ?? Infinity) / step);
     const points: TrackPoint[] = [];
     let prev: { x: number; y: number } | null = null;
     for (let i = 0; i <= total; i++) {
@@ -265,7 +310,7 @@ export function useTrackingSession() {
     }
     setTrack(points);
     setStatus("done");
-  }, [source, buildMask, settings, grabFrame, background]);
+  }, [source, buildMask, settings, grabFrame, background, limitSeconds]);
 
   const stopTracking = useCallback(() => {
     cancelRef.current = true;
@@ -279,8 +324,12 @@ export function useTrackingSession() {
 
   /** Live mode: re-sample the (empty) arena and auto-detect the arena and zones again. */
   const recalibrate = useCallback(async () => {
-    if (source?.kind === "camera") await prepare(source);
-  }, [source, prepare]);
+    if (source?.kind !== "camera") return;
+    // The old track belongs to the old arena, so it can't be scored against the new one.
+    setTrack([]);
+    setLiveTrial(null);
+    await prepare(source, templateId);
+  }, [source, prepare, templateId]);
 
   /** Live mode: auto-detect the arena from the current camera frame (used while positioning the camera). */
   const detectArenaNow = useCallback(async () => {
@@ -288,15 +337,58 @@ export function useTrackingSession() {
     if (frame) applyDetection(frame, templateId);
   }, [grabLive, applyDetection, templateId]);
 
+  /** Notices, while positioning, that the empty-maze picture no longer matches where the maze is. */
+  const outdated = useRef<{ background: Gray; moved: (det: MazeDetection | null) => boolean } | null>(null);
+
+  /**
+   * Retakes the empty-maze picture after the camera was moved. The animal is found by comparing with
+   * it, so an old one would show the shifted maze edges as movement. Keeps the test and zone edits.
+   */
+  const refreshBackground = useCallback(async () => {
+    if (source?.kind !== "camera") return;
+    cancelRef.current = false;
+    setStatus("preparing");
+    setProgress(0);
+    const frames: Gray[] = [];
+    for (let i = 0; i < BACKGROUND_SAMPLES; i++) {
+      await new Promise((r) => setTimeout(r, LIVE_SAMPLE_GAP_MS));
+      // Another video or camera was opened meanwhile.
+      if (cancelRef.current) return;
+      frames.push(await grabFrame(source, 0));
+      setProgress((i + 1) / BACKGROUND_SAMPLES);
+    }
+    if (cancelRef.current) return;
+    const bg = medianBackground(frames);
+    const det = detectMaze(bg, templateId);
+    setBackground(bg);
+    if (det && det.confidence >= MIN_CONFIDENCE) {
+      setMazeDetection(det);
+      setArena((prev) => (prev && prev.shape === det.arena.shape ? alignArena(prev, det.arena, templateId === "y-maze" ? 120 : 90) : prev));
+    }
+    setStatus("ready");
+    toast.info("Camera moved, so the empty maze was photographed again", {
+      description: "If the animal was already inside, take it out and press Recalibrate.",
+    });
+  }, [source, grabFrame, templateId]);
+
   /**
    * Live auto-follow: re-detects the maze on the newest frame and glides the arena (and with it
    * every zone and arm) toward it. Keeps the current test type; ignores jitter and unsure frames.
+   * Only for positioning the camera: it stops as soon as a trial starts.
    */
   const followArena = useCallback(async () => {
+    if (arenaLocked.current) return;
     const frame = await grabLive();
-    if (!frame) return;
-    const det = detectMaze(frame);
-    if (!det || det.confidence < 0.4) return;
+    if (!frame || arenaLocked.current) return;
+    const det = detectMaze(frame, templateId);
+    if (background && outdated.current?.background !== background) {
+      outdated.current = { background, moved: createMovementMonitor(detectMaze(background, templateId), 0.02) };
+    }
+    if (outdated.current?.moved(det)) {
+      await refreshBackground();
+      return;
+    }
+    if (!det || det.confidence < MIN_CONFIDENCE) return;
     setMazeDetection(det);
     setArena((prev) => {
       if (!prev || prev.shape !== det.arena.shape) return prev;
@@ -304,11 +396,11 @@ export function useTrackingSession() {
       const target = alignArena(prev, det.arena, period);
       return arenaMoved(prev, target) ? blendArena(prev, target, 0.5) : prev;
     });
-    if (det.size !== undefined && templateFor(det.kind, templateId) === templateId) {
+    if (det.size !== undefined && det.kind === templateId) {
       const size = det.size;
       setParams((cur) => (Math.abs(cur.size - size) > 0.01 ? { ...cur, size: cur.size + (size - cur.size) * 0.5 } : cur));
     }
-  }, [grabLive, templateId]);
+  }, [grabLive, templateId, background, refreshBackground]);
 
   /** Arena changes made by hand pause live auto-follow so it doesn't undo them. */
   const setArenaManual = useCallback((a: Arena) => {
@@ -316,8 +408,15 @@ export function useTrackingSession() {
     setAutoFollow(false);
   }, []);
 
+  /** Fixes the arena and zones in place for a live trial, from the countdown until it ends. */
+  const setArenaLocked = useCallback((locked: boolean) => {
+    arenaLocked.current = locked;
+  }, []);
+  const markCameraMoved = useCallback(() => setLiveTrial((prev) => prev && { ...prev, cameraMoved: true }), []);
+
   /** Live mode: switch status and publish the growing track. */
-  const beginLiveTracking = useCallback(() => {
+  const beginLiveTracking = useCallback((habituation: number) => {
+    setLiveTrial({ habituation, cameraMoved: false });
     setTrack([]);
     setCurrentTime(0);
     setStatus("tracking");
@@ -352,8 +451,13 @@ export function useTrackingSession() {
     autoFollow,
     setAutoFollow,
     followArena,
+    setArenaLocked,
+    liveTrial,
+    markCameraMoved,
+    limitSeconds,
+    setLimitSeconds,
     templateId,
-    setTemplateId,
+    setTemplateId: chooseTemplate,
     params,
     setParams,
     arenaCm,

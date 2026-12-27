@@ -68,6 +68,7 @@ const preparedSchema = z.object({
     "y-maze",
     "water-maze",
     "barnes-maze",
+    "zero-maze",
     "radial-arm",
     "novel-object",
     "light-dark",
@@ -226,7 +227,7 @@ export async function detectLiveArena(
     z.object({
       detection: z
         .object({
-          kind: z.enum(["open-field", "water-maze", "elevated-plus", "y-maze"]),
+          kind: z.enum(["open-field", "water-maze", "elevated-plus", "y-maze", "zero-maze"]),
           arena: preparedSchema.shape.arena,
           size: z.number().finite().optional(),
           confidence: z.number().finite(),
@@ -250,7 +251,7 @@ export async function detectVideoArena(
     z.object({
       detection: z
         .object({
-          kind: z.enum(["open-field", "water-maze", "elevated-plus", "y-maze"]),
+          kind: z.enum(["open-field", "water-maze", "elevated-plus", "y-maze", "zero-maze"]),
           arena: preparedSchema.shape.arena,
           size: z.number().finite().optional(),
           confidence: z.number().finite(),

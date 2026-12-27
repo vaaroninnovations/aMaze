@@ -1,7 +1,10 @@
 import { Crosshair, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button.tsx";
+import { Input } from "@/components/ui/input.tsx";
+import { Label } from "@/components/ui/label.tsx";
 import { Progress } from "@/components/ui/progress.tsx";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group.tsx";
+import { formatSeconds } from "@/lib/experiments/protocol.ts";
 import type { DetectionMode } from "@/lib/tracking/types.ts";
 import type { TrackingSession } from "../_hooks/use-tracking-session.ts";
 import SliderRow from "@/components/tracking/slider-row.tsx";
@@ -18,6 +21,7 @@ type Props = { s: TrackingSession; onProbe: () => void };
 export default function DetectionPanel({ s, onProbe }: Props) {
   const busy = s.status === "tracking";
   const mode = MODES.find((m) => m.id === s.settings.mode) ?? MODES[0];
+  const videoSeconds = s.source?.duration ?? 0;
   const set = (patch: Partial<typeof s.settings>) => s.setSettings({ ...s.settings, ...patch });
 
   return (
@@ -72,6 +76,31 @@ export default function DetectionPanel({ s, onProbe }: Props) {
         onChange={(fps) => set({ fps })}
         disabled={busy}
       />
+      {!s.isLive && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="analyze-minutes" className="text-xs text-muted-foreground">
+              Analyze only the first (min)
+            </Label>
+            <Input
+              id="analyze-minutes"
+              type="number"
+              min={0}
+              step={0.5}
+              placeholder="All"
+              value={s.limitSeconds === null ? "" : Number((s.limitSeconds / 60).toFixed(2))}
+              onChange={(e) => s.setLimitSeconds(Number(e.target.value) > 0 ? Number(e.target.value) * 60 : null)}
+              disabled={busy}
+              className="h-8 w-24 text-right font-mono"
+            />
+          </div>
+          {s.limitSeconds !== null && videoSeconds > 0 && s.limitSeconds > videoSeconds + 0.5 && (
+            <p className="text-[11px] text-amber-700 dark:text-amber-300">
+              This video is only {formatSeconds(videoSeconds)} long, shorter than the planned {formatSeconds(s.limitSeconds)}. All of it will be analyzed.
+            </p>
+          )}
+        </div>
+      )}
       <div className="flex gap-2 pt-1">
         <Button size="sm" variant="secondary" onClick={onProbe} disabled={busy} className="flex-1">
           <Crosshair /> Test frame
