@@ -57,6 +57,8 @@ export interface TrialRecord {
     videoSource: string;
     uploadedFileName?: string | null;
     habituationDelay: number;
+    /** Speed (cm/s) below which the animal counted as immobile; 2 in trials without it. */
+    immobileSpeed?: number;
     /** The camera or maze was knocked while this trial was recorded. */
     cameraMoved?: boolean;
     scaleCmPerPx?: number;

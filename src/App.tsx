@@ -9,6 +9,7 @@ import PrivacyPolicyPage from "./pages/legal/privacy.tsx";
 import DisclaimerPage from "./pages/legal/disclaimer.tsx";
 import TermsOfServicePage from "./pages/legal/terms.tsx";
 import ContactPage from "./pages/contact/page.tsx";
+import SettingsPage from "./pages/settings/page.tsx";
 import LoginPage from "./pages/auth/login.tsx";
 
 /**
@@ -32,6 +33,7 @@ export default function App() {
           <Route path="/" element={<Index />} />
           <Route path="/dashboard" element={<UserDashboard />} />
           <Route path="/projects" element={<UserDashboard />} />
+          <Route path="/settings" element={<SettingsPage />} />
           <Route path="/setup" element={<ExperimentalSetupPage />} />
           <Route path="/experiment/run" element={<TrackPage />} />
           <Route path="/track" element={<TrackPage />} />

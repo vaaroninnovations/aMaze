@@ -57,8 +57,8 @@ export default function TrackPage() {
   }, [groupParam, projectIdParam]);
 
   const summary = useMemo(
-    () => (s.track.length > 1 ? summarize(s.track, s.zones, s.pxPerCm) : null),
-    [s.track, s.zones, s.pxPerCm],
+    () => (s.track.length > 1 ? summarize(s.track, s.zones, s.pxPerCm, s.immobileSpeed) : null),
+    [s.track, s.zones, s.pxPerCm, s.immobileSpeed],
   );
 
   const handleProbe = async () => {
@@ -95,6 +95,7 @@ export default function TrackPage() {
     onSeek: (t) => void s.showFrame(t),
     drawFrame: s.drawCurrent,
     frameVersion: s.frameVersion,
+    immobileSpeed: s.immobileSpeed,
     info: trialInfo.info,
   };
 

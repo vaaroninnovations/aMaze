@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { arenaPolygon, pointInPolygon } from "@/lib/tracking/geometry.ts";
 import type { Protocol } from "@/lib/experiments/protocol.ts";
+import { loadPreferences, MAX_LIVE_FPS } from "@/lib/preferences.ts";
 import { buildZones, defaultParams, getTemplate } from "@/lib/tracking/templates.ts";
 import { alignArena, arenaMoved, blendArena, createMovementMonitor, detectMaze, fitArenaToTemplate, MIN_CONFIDENCE, templateFor, type MazeDetection } from "@/lib/tracking/maze-detect.ts";
 import { applyZoneEdits, type ZoneEdit, type ZoneEdits } from "@/lib/tracking/zone-edits.ts";
@@ -39,6 +40,7 @@ function makeCanvas(d: Dims) {
 const DEMO_CM = 40;
 
 export function useTrackingSession(protocol: Protocol) {
+  const [prefs] = useState(loadPreferences);
   const firstTemplate = protocol.templateId ?? "open-field";
   const [source, setSource] = useState<FrameSource | null>(null);
   const [dims, setDims] = useState<Dims>({ w: 480, h: 360 });
@@ -58,12 +60,12 @@ export function useTrackingSession(protocol: Protocol) {
   const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
   // Latest automatic maze recognition (shown in the Arena panel) and whether live auto-follow is on.
   const [mazeDetection, setMazeDetection] = useState<MazeDetection | null>(null);
-  const [autoFollow, setAutoFollow] = useState(true);
+  const [autoFollow, setAutoFollow] = useState(prefs.autoArena);
   const [settings, setSettings] = useState<DetectionSettings>({
     mode: "background",
     threshold: 35,
     minArea: 20,
-    fps: 10,
+    fps: prefs.fps,
   });
   const [track, setTrack] = useState<TrackPoint[]>([]);
   const [progress, setProgress] = useState(0);
@@ -198,6 +200,11 @@ export function useTrackingSession(protocol: Protocol) {
         setMazeDetection(null);
         setArena({ ...src.preset.arena, rect: { x: x * k, y: y * k, w: w * k, h: h * k } });
         setTemplateId(src.preset.templateId);
+      } else if (!prefs.autoArena) {
+        // Placed by hand: start in the middle, and leave an arena that is already placed where it is.
+        setMazeDetection(null);
+        const rect = { x: d.w * 0.1, y: d.h * 0.1, w: d.w * 0.8, h: d.h * 0.8 };
+        setArena((prev) => prev ?? fitArenaToTemplate({ shape: "rect", rect }, keepTemplate ?? plannedTemplate.current ?? templateId));
       } else {
         applyDetection(bg, keepTemplate);
       }
@@ -206,7 +213,7 @@ export function useTrackingSession(protocol: Protocol) {
       setFrameVersion((v) => v + 1);
       setStatus("ready");
     },
-    [grabFrame, resetZoneEdits, applyDetection, setTemplateId],
+    [grabFrame, resetZoneEdits, applyDetection, setTemplateId, prefs, templateId],
   );
 
   const load = useCallback(
@@ -229,6 +236,7 @@ export function useTrackingSession(protocol: Protocol) {
                   setStatus("converting");
                   setProgress(p);
                 });
+        if (kind === "camera") setSettings((cur) => ({ ...cur, fps: Math.min(cur.fps, MAX_LIVE_FPS) }));
         if (kind === "demo") {
           realCm.current ??= arenaCm;
           setArenaCm(DEMO_CM);
@@ -450,6 +458,7 @@ export function useTrackingSession(protocol: Protocol) {
     mazeDetection,
     autoFollow,
     setAutoFollow,
+    immobileSpeed: prefs.immobileSpeed,
     followArena,
     setArenaLocked,
     liveTrial,

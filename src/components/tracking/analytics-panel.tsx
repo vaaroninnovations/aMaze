@@ -3,6 +3,7 @@ import DataExportMenu, { type ExportDataset } from "@/components/data-export-men
 import ExportableFigure from "@/components/exportable-figure.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs.tsx";
+import { DEFAULT_PREFERENCES } from "@/lib/preferences.ts";
 import { heatmapGrid, immobilityBouts, speedSeries, summarizeBouts, zoneOccupancy } from "@/lib/tracking/analytics.ts";
 import { baseFilename, summaryRows, trackRows } from "@/lib/tracking/export.ts";
 import type { TrackSummary } from "@/lib/tracking/metrics.ts";
@@ -33,6 +34,8 @@ export type AnalyticsData = {
   onSeek: (t: number) => void;
   drawFrame: (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
   frameVersion: number;
+  /** Starting value of the immobility threshold (cm/s). */
+  immobileSpeed?: number;
   /** Bench-sheet details added to the top of the summary CSV. */
   info?: TrialInfo;
 };
@@ -49,7 +52,7 @@ type Props = {
 const HEAT_RESOLUTIONS = [24, 40, 64] as const;
 
 export default function AnalyticsPanel({ data, summary, busy = false, step = "04", actions }: Props) {
-  const [threshold, setThreshold] = useState(2);
+  const [threshold, setThreshold] = useState(data.immobileSpeed ?? DEFAULT_PREFERENCES.immobileSpeed);
   const [minBout, setMinBout] = useState(1);
   const [smooth, setSmooth] = useState(3);
   const [heatCols, setHeatCols] = useState<number>(40);

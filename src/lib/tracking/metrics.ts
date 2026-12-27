@@ -1,4 +1,5 @@
 import { distance, zoneContains } from "./geometry.ts";
+import { DEFAULT_PREFERENCES } from "../preferences.ts";
 import type { TrackPoint, Zone } from "./types.ts";
 
 export type ZoneStats = {
@@ -33,9 +34,6 @@ const MIN_STRIDE_S = 0.075;
 export const MAX_GAP_S = 1;
 /** Speeds above this (cm/s) are tracking jumps, not locomotion. */
 const MAX_SPEED = 100;
-/** Below this speed (cm/s) the animal is considered immobile. */
-const IMMOBILE_SPEED = 2;
-
 /** Returns the ids of every zone each point falls inside. */
 export function assignZones(points: TrackPoint[], zones: Zone[]): string[][] {
   const byId = new Map(zones.map((z) => [z.id, z]));
@@ -85,7 +83,7 @@ export function movementSteps(found: TrackPoint[], pxPerCm: number): MovementSte
   return steps;
 }
 
-export function summarize(points: TrackPoint[], zones: Zone[], pxPerCm: number): TrackSummary {
+export function summarize(points: TrackPoint[], zones: Zone[], pxPerCm: number, immobileSpeed = DEFAULT_PREFERENCES.immobileSpeed): TrackSummary {
   const found = points.filter((p) => p.found);
   const zoneHits = assignZones(found, zones);
   const stats = new Map<string, ZoneStats>(
@@ -109,7 +107,7 @@ export function summarize(points: TrackPoint[], zones: Zone[], pxPerCm: number):
     if (tracked) {
       timedDistance += cm;
       if (speed > maxSpeed) maxSpeed = speed;
-      if (speed < IMMOBILE_SPEED) immobileTime += dt;
+      if (speed < immobileSpeed) immobileTime += dt;
       else mobileTime += dt;
     }
     for (const id of hits) {
