@@ -41,8 +41,8 @@ import {
   Save,
   ScanLine,
   ScanSearch,
+  Settings,
   Search,
-  Settings as SettingsIcon,
   Shield,
   Sliders,
   Sparkles,
@@ -132,16 +132,6 @@ export interface UserProfile {
   role: string;
   avatarUrl?: string;
   researchFocus: string;
-}
-
-export interface UserSettings {
-  autoArenaDetect: boolean;
-  fpsDownsampling: string;
-  distanceUnit: "cm" | "m" | "px";
-  immobilityThreshold: number;
-  autoSaveInterval: number;
-  themePreference: "system" | "light" | "dark";
-  exportFormat: "json" | "csv" | "excel";
 }
 
 const TEMPLATE_OPTIONS = [
@@ -245,34 +235,11 @@ export default function UserDashboard() {
     }
   });
 
-  const [settings, setSettings] = useState<UserSettings>(() => {
-    const fallbackSettings: UserSettings = {
-      autoArenaDetect: true,
-      fpsDownsampling: "30",
-      distanceUnit: "cm",
-      immobilityThreshold: 1.5,
-      autoSaveInterval: 30,
-      themePreference: "system",
-      exportFormat: "json",
-    };
-    if (typeof window === "undefined") return fallbackSettings;
-    try {
-      const saved = localStorage.getItem("amaze:settings");
-      return saved ? JSON.parse(saved) : fallbackSettings;
-    } catch {
-      return fallbackSettings;
-    }
-  });
-
   useEffect(() => {
     if (typeof window !== "undefined") {
       localStorage.setItem("amaze:user_profile", JSON.stringify(userProfile));
     }
   }, [userProfile]);
-
-  useEffect(() => {
-    localStorage.setItem("amaze:settings", JSON.stringify(settings));
-  }, [settings]);
 
   // ----------------------------------------
   // Filters, Search & View Controls
@@ -287,7 +254,6 @@ export default function UserDashboard() {
   // ----------------------------------------
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   // Form State: Create Project (Project Title, Principal Investigator, Animal Strain, Number Animals, Behavioural Tests)
   const [newProject, setNewProject] = useState({
@@ -304,11 +270,6 @@ export default function UserDashboard() {
     setProfileForm(userProfile);
   }, [userProfile]);
 
-  // Form State: Settings Edit
-  const [settingsForm, setSettingsForm] = useState<UserSettings>(settings);
-  useEffect(() => {
-    setSettingsForm(settings);
-  }, [settings]);
 
   // Helper for Initials
   const initials = useMemo(() => {
@@ -491,13 +452,6 @@ export default function UserDashboard() {
     toast.success("Profile details updated successfully.");
   };
 
-  const handleSaveSettings = (e: React.FormEvent) => {
-    e.preventDefault();
-    setSettings(settingsForm);
-    setIsSettingsOpen(false);
-    toast.success("Preferences and tracking defaults updated.");
-  };
-
   // ==========================================
   // RENDER
   // ==========================================
@@ -602,14 +556,14 @@ export default function UserDashboard() {
 
                   {/* Settings Item */}
                   <DropdownMenuItem
-                    onClick={() => setIsSettingsOpen(true)}
+                    onClick={() => navigate("/settings")}
                     className="flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-xs font-medium transition-colors hover:bg-[#2a5ed3]/10 hover:text-[#2a5ed3] dark:hover:bg-[#6ab4ff]/10 dark:hover:text-[#6ab4ff]"
                   >
-                    <SettingsIcon className="size-4 text-[#2a5ed3] dark:text-[#6ab4ff]" />
+                    <Settings className="size-4 text-[#2a5ed3] dark:text-[#6ab4ff]" />
                     <div className="flex-1">
-                      <p className="font-semibold">Settings &amp; Calibration</p>
+                      <p className="font-semibold">Settings</p>
                       <p className="text-[10px] text-muted-foreground">
-                        Tracking parameters, units, auto-save
+                        Defaults for new tracking sessions
                       </p>
                     </div>
                   </DropdownMenuItem>
@@ -1400,128 +1354,6 @@ export default function UserDashboard() {
                 className="border border-[#2a5ed3] bg-[#2a5ed3] px-5 font-semibold text-white shadow-xs hover:bg-[#2752ba] dark:border-[#6ab4ff]/30 dark:bg-[#52a7ff] dark:text-[#0a1222] dark:hover:bg-[#76baff]"
               >
                 Save Profile
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* ==================================================== */}
-      {/* 6. "SETTINGS" DIALOG                                 */}
-      {/* ==================================================== */}
-      <Dialog open={isSettingsOpen} onOpenChange={setIsSettingsOpen}>
-        <DialogContent className="max-w-md border border-[#c8d3e5] bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-[#0e1623]">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-lg font-bold">
-              <SettingsIcon className="size-5 text-[#2a5ed3] dark:text-[#6ab4ff]" />
-              Analysis &amp; System Settings
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              Configure video tracking parameters, metric units, and laboratory defaults.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleSaveSettings} className="mt-3 space-y-4">
-            {/* Arena Auto-detection Toggle */}
-            <div className="flex items-center justify-between rounded-lg border border-[#d6e0f2] p-3 dark:border-white/10 dark:bg-white/[0.02]">
-              <div>
-                <p className="text-xs font-semibold text-foreground">
-                  Automated Arena Fitting
-                </p>
-                <p className="text-[11px] text-muted-foreground">
-                  Fit borders and standard test zones automatically from the video background.
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={settingsForm.autoArenaDetect}
-                onChange={(e) =>
-                  setSettingsForm({ ...settingsForm, autoArenaDetect: e.target.checked })
-                }
-                className="size-4 accent-[#2a5ed3]"
-              />
-            </div>
-
-            {/* Measurement Units */}
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Standard Metric Distance Unit</Label>
-              <div className="grid grid-cols-3 gap-2">
-                {(["cm", "m", "px"] as const).map((unit) => (
-                  <button
-                    key={unit}
-                    type="button"
-                    onClick={() => setSettingsForm({ ...settingsForm, distanceUnit: unit })}
-                    className={`rounded-md border py-1.5 text-xs font-semibold uppercase transition-colors ${
-                      settingsForm.distanceUnit === unit
-                        ? "border-[#2a5ed3] bg-[#2a5ed3]/10 text-[#2a5ed3] dark:border-[#6ab4ff] dark:bg-[#6ab4ff]/20 dark:text-[#6ab4ff]"
-                        : "border-[#d4ddec] text-muted-foreground hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/5"
-                    }`}
-                  >
-                    {unit}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Immobility Velocity Threshold */}
-            <div className="space-y-1.5">
-              <Label htmlFor="immobility-threshold" className="text-xs font-semibold">
-                Immobility Velocity Threshold (cm/s)
-              </Label>
-              <Input
-                id="immobility-threshold"
-                type="number"
-                step="0.1"
-                min="0.1"
-                max="10.0"
-                value={settingsForm.immobilityThreshold}
-                onChange={(e) =>
-                  setSettingsForm({
-                    ...settingsForm,
-                    immobilityThreshold: parseFloat(e.target.value) || 1.5,
-                  })
-                }
-                className="h-9 text-xs"
-              />
-              <p className="text-[10px] text-muted-foreground">
-                Speeds below this threshold count toward animal freezing / immobility duration.
-              </p>
-            </div>
-
-            {/* Default Video Frame Processing Rate */}
-            <div className="space-y-1.5">
-              <Label htmlFor="fps-rate" className="text-xs font-semibold">
-                Video Processing Frame Rate (FPS)
-              </Label>
-              <select
-                id="fps-rate"
-                value={settingsForm.fpsDownsampling}
-                onChange={(e) =>
-                  setSettingsForm({ ...settingsForm, fpsDownsampling: e.target.value })
-                }
-                className="h-9 w-full rounded-md border border-[#c9d3e5] bg-white px-2.5 text-xs text-[#2a374f] shadow-2xs outline-none focus:border-[#2a5ed3] dark:border-white/10 dark:bg-[#101827] dark:text-[#d3dced]"
-              >
-                <option value="60">Native 60 FPS (High Precision)</option>
-                <option value="30">30 FPS (Standard Balance)</option>
-                <option value="15">15 FPS (Fast Batch Processing)</option>
-              </select>
-            </div>
-
-            <DialogFooter className="pt-3">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setIsSettingsOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                size="sm"
-                className="border border-[#2a5ed3] bg-[#2a5ed3] px-5 font-semibold text-white shadow-xs hover:bg-[#2752ba] dark:border-[#6ab4ff]/30 dark:bg-[#52a7ff] dark:text-[#0a1222] dark:hover:bg-[#76baff]"
-              >
-                Save Settings
               </Button>
             </DialogFooter>
           </form>

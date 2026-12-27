@@ -141,7 +141,7 @@ export default function SaveTrialDialog({ s, summary, info, open, onOpenChange }
 
       // Calculate speed series and bouts
       const series = speedSeries(s.track, s.pxPerCm, 3);
-      const bouts = immobilityBouts(series, 2.0, 1.0);
+      const bouts = immobilityBouts(series, s.immobileSpeed, 1.0);
       const measures = testMeasures(s.templateId, { summary, zones: s.zones, track: s.track });
 
       const primaryMeasure = measures[0];
@@ -167,6 +167,7 @@ export default function SaveTrialDialog({ s, summary, info, open, onOpenChange }
           arena: s.arena,
           zones: s.zones.map((z) => ({ id: z.id, name: z.name, color: z.color, polygon: z.polygon })),
           settings: s.settings,
+          immobileSpeed: s.immobileSpeed,
           contrastMode: s.settings.mode,
           videoSource: s.source?.kind || "video",
           uploadedFileName: s.source?.name || null,
@@ -203,10 +204,10 @@ export default function SaveTrialDialog({ s, summary, info, open, onOpenChange }
             // One speed per detected sample, in the same order.
             speed: Number((series[i]?.speed ?? 0).toFixed(1)),
           })),
-        speedSeries: series.map((s) => ({
-          t: Number(s.t.toFixed(2)),
-          speed: Number(s.speed.toFixed(2)),
-          isMoving: s.speed >= 2.0,
+        speedSeries: series.map((p) => ({
+          t: Number(p.t.toFixed(2)),
+          speed: Number(p.speed.toFixed(2)),
+          isMoving: p.speed >= s.immobileSpeed,
         })),
         paradigmEndpoints: measures.map((m) => ({
           label: m.label,

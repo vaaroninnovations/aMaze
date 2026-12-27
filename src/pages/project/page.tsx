@@ -200,6 +200,7 @@ function ProjectDetails({ project, trials }: ProjectData) {
   }, [full, project]);
 
   const cmPerPx = activeTrial?.experimentalSettings.scaleCmPerPx;
+  const immobileSpeed = activeTrial?.experimentalSettings.immobileSpeed ?? 2;
   const caveat = activeTrial ? trialCaveat(activeTrial) : null;
 
   // Active Main Tab
@@ -721,7 +722,7 @@ function ProjectDetails({ project, trials }: ProjectData) {
                     Locomotor Velocity Timeline (Speed vs. Time)
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Instantaneous speed in cm/s across trial duration. Dotted line marks immobility threshold (2.0 cm/s).
+                    Instantaneous speed in cm/s across trial duration. Dotted line marks immobility threshold ({immobileSpeed.toFixed(1)} cm/s).
                   </p>
                 </div>
                 {hoveredSpeedPoint && (
@@ -778,7 +779,7 @@ function ProjectDetails({ project, trials }: ProjectData) {
                       : "";
 
                   const closePath = pathData ? `${pathData} L 980 220 L 40 220 Z` : "";
-                  const yThresh = getY(2.0);
+                  const yThresh = getY(immobileSpeed);
 
                   return (
                     <svg

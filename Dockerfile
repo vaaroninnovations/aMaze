@@ -1,59 +1,36 @@
+# syntax=docker/dockerfile:1.7
 # ==============================================================================
-# aMaze Behavioral Neuroscience Suite - Multi-Stage Production Dockerfile
+# aMaze Behavioral Neuroscience Suite - static web app
+#
+# Build: Node 22 LTS (Node 20 reached end-of-life in April 2026).
+# Serve: unprivileged nginx on :8080, behind a reverse proxy that handles HTTPS
+#        and access. See DEPLOYMENT.md.
+#
+#   docker build --build-arg VITE_TRACKING_API_URL=https://... -t amaze .
 # ==============================================================================
+ARG NODE_IMAGE=node:22.23.3-alpine3.23
+ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:1.30.6-alpine
 
-# Stage 1: Build the Frontend
-FROM node:20-alpine AS builder
-
+# ------------------------------------------------------------------ build ----
+FROM ${NODE_IMAGE} AS build
 WORKDIR /app
-
-# Copy package manifests first for optimal layer caching
-COPY package*.json ./
-
-# Install all dependencies including devDependencies for build
-RUN npm ci
-
-# Copy all source files
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 COPY . .
-
-# Build production frontend bundle into /app/dist
+# Public build-time settings, baked into the bundle.
+ARG VITE_ALTVIVO_API_URL=https://api.altvivo.bio
+ARG VITE_ALTVIVO_HOME_URL=https://altvivo.bio
+ARG VITE_TRACKING_API_URL=
+ENV VITE_ALTVIVO_API_URL=${VITE_ALTVIVO_API_URL} \
+    VITE_ALTVIVO_HOME_URL=${VITE_ALTVIVO_HOME_URL} \
+    VITE_TRACKING_API_URL=${VITE_TRACKING_API_URL}
 RUN npm run build
 
-# ------------------------------------------------------------------------------
-# Stage 2: Production Runtime
-# ------------------------------------------------------------------------------
-FROM node:20-alpine AS runner
-
-WORKDIR /app
-
-# Set production environment
-ENV NODE_ENV=production
-ENV PORT=3000
-ENV HOST=0.0.0.0
-ENV DATA_DIR=/app/data
-
-# Copy package manifests and install only production dependencies
-COPY package*.json ./
-RUN npm ci --omit=dev && npm cache clean --force
-
-# Copy compiled frontend from builder
-COPY --from=builder /app/dist ./dist
-
-# Copy backend server code
-COPY server ./server
-
-# Create persistent storage directories for data, uploads and trials
-RUN mkdir -p /app/data/uploads /app/data/trials /app/logs
-
-# Persistent volume for trials, projects, videos and database
-VOLUME ["/app/data"]
-
-# Expose default HTTP port
-EXPOSE 3000
-
-# Health check
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://localhost:3000/api/health || exit 1
-
-# Start production server
-CMD ["node", "server/index.mjs"]
+# ---------------------------------------------------------------- runtime ----
+FROM ${NGINX_IMAGE}
+COPY nginx.conf /etc/nginx/nginx.conf
+COPY --from=build /app/dist /usr/share/nginx/html
+USER 101:101
+EXPOSE 8080
+HEALTHCHECK --interval=20s --timeout=3s --start-period=5s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1

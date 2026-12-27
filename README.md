@@ -32,20 +32,11 @@
   - CSV and Excel (XLSX) raw data and metrics export.
   - SVG and PNG figure capture.
 
-### 3. Server-Side Backend & Authentication
-- **Node.js / Express Server**: Full RESTful API supporting projects, trials, video streaming (HTTP 206 partial content), and file uploads.
-- **Persistent Data Store**: Atomic JSON file store and file system storage for trials and videos in `data/`.
-- **Dual OAuth Authentication**:
-  - **Google OAuth 2.0**: Seamless single sign-on with Google accounts.
-  - **ORCID OAuth 2.0**: Direct authentication for academic researchers with ORCID iDs.
-  - Secure HMAC-SHA256 session tokens with HTTP-only cookies.
+### 3. Projects & Trials Service
+- **`api/`**: a small Fastify service that stores projects and trials in PostgreSQL. Each person sees only their own.
 
-### 4. Production Deployment for Hostinger VPS
-- Multi-stage **Dockerfile** and **docker-compose.yml**.
-- **PM2** process management with `ecosystem.config.cjs`.
-- **Nginx** reverse proxy configuration with WebSocket support, client body limit (500M), and Let's Encrypt SSL instructions.
-- 1-click automated deployment script (`deploy.sh`).
-- Detailed setup guide in [`DEPLOYMENT.md`](./DEPLOYMENT.md).
+### 4. Deployment
+- Multi-stage **Dockerfile**: Vite build served by an unprivileged nginx. See [`DEPLOYMENT.md`](./DEPLOYMENT.md).
 
 ### 5. Legal, Compliance & Contact
 - **Privacy Statement** (`/privacy`, `/privacy-policy`): Full scientific researcher data ownership, on-device/private server processing, and GDPR compliance.
@@ -69,13 +60,16 @@ cd aMaze
 npm install
 ```
 
-### 2. Configure Environment
+### 2. Start the Projects Service
+It runs its own local PostgreSQL with one test user:
 ```bash
-cp .env.example .env
+cd api
+npm install
+npm run dev
 ```
-Fill in your Google OAuth and ORCID OAuth client credentials in `.env` (optional for offline mock development).
 
 ### 3. Run Dev Server
+In a second terminal:
 ```bash
 npm run dev
 ```
@@ -83,35 +77,12 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
 
 ---
 
-## 🏭 Production Build & Execution
+## 🏭 Production Build
 
-### 1. Build Client Assets
 ```bash
 npm run build
 ```
-
-### 2. Start the Production Server
-```bash
-npm start
-```
-The server will listen on `http://0.0.0.0:3000` (or the port defined in `.env`), serving the API and static frontend.
-
----
-
-## 🌐 Hostinger VPS Deployment
-
-For complete step-by-step instructions (DNS, Firewall, Nginx, SSL, PM2/Docker), see **[`DEPLOYMENT.md`](./DEPLOYMENT.md)**.
-
-### Quick Deployment via Script
-```bash
-chmod +x deploy.sh
-./deploy.sh
-```
-
-### Or using Docker Compose
-```bash
-docker compose up -d --build
-```
+The static site is written to `dist/`. See [`DEPLOYMENT.md`](./DEPLOYMENT.md) for the Docker images.
 
 ---
 
