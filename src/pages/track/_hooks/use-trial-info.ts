@@ -14,6 +14,8 @@ function loadInitial(): TrialInfo {
       const value = (saved as Record<string, unknown>)[key];
       if (typeof value === "string" && key !== "date") merged[key] = value;
     }
+    // Earlier versions filled in the species here by mistake.
+    if (/^(rat|mouse)$/i.test(merged.animalNo)) merged.animalNo = "";
     return merged;
   } catch {
     return base;

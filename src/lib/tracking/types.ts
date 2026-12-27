@@ -22,6 +22,7 @@ export type TemplateId =
   | "y-maze"
   | "water-maze"
   | "barnes-maze"
+  | "zero-maze"
   | "radial-arm"
   | "novel-object"
   | "light-dark"

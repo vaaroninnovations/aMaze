@@ -888,7 +888,7 @@ export default function UserDashboard() {
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() => {
-                                navigate(`/setup?projectId=${encodeURIComponent(project.id)}`);
+                                navigate(`/setup?projectId=${encodeURIComponent(project.id)}&template=${project.templateId}`);
                               }}
                               className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-black/5 dark:hover:bg-white/5"
                             >
@@ -1010,7 +1010,7 @@ export default function UserDashboard() {
                           size="sm"
                           onClick={(e) => {
                             e.stopPropagation();
-                            navigate(`/setup?projectId=${encodeURIComponent(project.id)}`);
+                            navigate(`/setup?projectId=${encodeURIComponent(project.id)}&template=${project.templateId}`);
                           }}
                           className="h-7 gap-1 bg-[#2a5ed3] px-2 text-[11px] font-semibold text-white shadow-2xs hover:bg-[#236ff0] dark:bg-[#6ab4ff] dark:text-[#0a1222] dark:hover:bg-[#52a7ff]"
                         >
@@ -1095,7 +1095,7 @@ export default function UserDashboard() {
                             </Button>
                             <Button
                               size="sm"
-                              onClick={() => navigate(`/setup?projectId=${encodeURIComponent(p.id)}`)}
+                              onClick={() => navigate(`/setup?projectId=${encodeURIComponent(p.id)}&template=${p.templateId}`)}
                               className="h-7 px-2 text-xs bg-[#2a5ed3] text-white hover:bg-[#236ff0] dark:bg-[#6ab4ff] dark:text-[#0a1222]"
                             >
                               Track

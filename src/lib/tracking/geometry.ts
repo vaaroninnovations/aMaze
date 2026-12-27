@@ -30,6 +30,16 @@ export function pieSlice(c: Point, r: number, fromDeg: number, toDeg: number, n 
   return pts;
 }
 
+/** Part of a ring between two angles (degrees, screen coordinates). */
+export function ringSector(c: Point, outer: number, inner: number, fromDeg: number, toDeg: number, n = 24): Point[] {
+  const arc = (r: number) =>
+    Array.from({ length: n + 1 }, (_, i) => {
+      const a = ((fromDeg + ((toDeg - fromDeg) * i) / n) * Math.PI) / 180;
+      return { x: c.x + Math.cos(a) * r, y: c.y + Math.sin(a) * r };
+    });
+  return [...arc(outer), ...arc(inner).reverse()];
+}
+
 /** Rectangle extending from `from` to `to` distance along an angle (degrees) with a given width. */
 export function armPolygon(c: Point, angleDeg: number, from: number, to: number, width: number): Point[] {
   const a = (angleDeg * Math.PI) / 180;

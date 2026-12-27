@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { pointInPolygon, rectPolygon, rotatePoint } from "./geometry.ts";
-import { alignArena, arenaMoved, detectMaze, templateFor } from "./maze-detect.ts";
+import { alignArena, arenaMoved, createMovementMonitor, detectMaze, fitArenaToTemplate, templateFor } from "./maze-detect.ts";
 import { buildZones, defaultParams } from "./templates.ts";
 import type { Arena, Gray, Point } from "./types.ts";
 
@@ -65,6 +65,21 @@ describe("detectMaze", () => {
     expect(angleGap(det?.arena.rotation ?? 0, 30, 120)).toBeLessThan(5);
   });
 
+  it("finds the whole track of a zero maze, not the floor in its middle", () => {
+    const ring = (animal?: Point) =>
+      draw((p) => {
+        const r = Math.hypot(p.x - C.x, p.y - C.y);
+        return r < 45 && r > 35 && !(animal && Math.hypot(p.x - animal.x, p.y - animal.y) < 4);
+      });
+    for (const img of [ring(), ring({ x: C.x, y: C.y - 40 }), ring({ x: C.x + 42, y: C.y })]) {
+      const det = detectMaze(img, "zero-maze");
+      expect(det?.kind).toBe("zero-maze");
+      expect(Math.abs((det?.arena.rect.w ?? 0) - 90)).toBeLessThan(4);
+      expect(det?.size).toBeCloseTo(10 / 90, 1);
+    }
+    expect(detectMaze(draw((p) => Math.hypot(p.x - C.x, p.y - C.y) < 45), "zero-maze")?.kind).toBe("water-maze");
+  });
+
   it("returns nothing for a blank frame", () => {
     expect(detectMaze(draw(() => false))).toBeNull();
   });
@@ -87,5 +102,38 @@ describe("following the arena", () => {
     expect(templateFor("open-field", "light-dark")).toBe("light-dark");
     expect(templateFor("open-field", "elevated-plus")).toBe("open-field");
     expect(templateFor("y-maze", "open-field")).toBe("y-maze");
+  });
+
+  it("keeps a Barnes or zero maze when a round arena is detected", () => {
+    expect(templateFor("water-maze", "barnes-maze")).toBe("barnes-maze");
+    expect(templateFor("water-maze", "zero-maze")).toBe("zero-maze");
+    expect(templateFor("water-maze", "open-field")).toBe("water-maze");
+  });
+
+  it("makes a detected box round for a round test, around the same center", () => {
+    const fitted = fitArenaToTemplate({ shape: "rect", rect: { x: 0, y: 10, w: 120, h: 100 } }, "zero-maze");
+    expect(fitted).toEqual({ shape: "circle", rect: { x: 10, y: 10, w: 100, h: 100 } });
+  });
+});
+
+describe("noticing a knocked camera during a trial", () => {
+  const box = (dx: number, animal?: Point) =>
+    detectMaze(draw((p) => p.x >= 35 + dx && p.x < 115 + dx && p.y >= 20 && p.y < 100 && !(animal && Math.hypot(p.x - animal.x, p.y - animal.y) < 6)));
+
+  it("stays quiet while the animal walks along the walls and corners", () => {
+    const moved = createMovementMonitor(box(0));
+    const walk = Array.from({ length: 40 }, (_, i) => ({ x: 35 + (i % 20) * 4, y: i < 20 ? 22 : 98 }));
+    expect(walk.some((a) => moved(box(0, a)))).toBe(false);
+  });
+
+  it("reports a clear, lasting shift but not a single odd frame", () => {
+    const moved = createMovementMonitor(box(0));
+    expect([box(12), box(0), box(12), box(12)].some((d) => moved(d))).toBe(false);
+    expect(moved(box(12))).toBe(true);
+  });
+
+  it("does nothing without a usable calibration", () => {
+    const moved = createMovementMonitor(null);
+    expect([1, 2, 3, 4].some(() => moved(box(12)))).toBe(false);
   });
 });

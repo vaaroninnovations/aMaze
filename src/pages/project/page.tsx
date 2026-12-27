@@ -61,6 +61,7 @@ const CAVEATS = {
   sample: "Sample data: this trial is a generated demonstration, not a recording.",
   simulated: "Simulated data: this trial came from an earlier demo page whose speed and distance values were random. Re-run the video in the Tracking Workspace.",
   demo: "Demo data: this trial tracked a built-in animated scene, not a real animal.",
+  moved: "The camera or maze moved while this trial was recorded, so its zone, distance and speed values may be wrong. Repeat the trial if you can.",
 } as const;
 
 type ProjectData = { project: ProjectItem; trials: (TrialListItem | TrialRecord)[] };

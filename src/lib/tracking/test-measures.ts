@@ -44,6 +44,18 @@ const BUILDERS: Partial<Record<TemplateId, (c: Ctx) => Measure[]>> = {
       m("Total arm entries", openE + closedE, "n", "General activity measure.", 0),
     ];
   },
+  "zero-maze": ({ summary: s }) => {
+    const open = s.zones.filter((z) => z.name.startsWith("Open"));
+    const closed = s.zones.filter((z) => z.name.startsWith("Closed"));
+    const openT = sum(open, "time");
+    const closedT = sum(closed, "time");
+    return [
+      m("Open quadrant time", pct(openT, openT + closedT), "%", "Share of time on the track spent in the open quadrants. Higher values suggest lower anxiety-like behavior."),
+      m("Open quadrant entries", sum(open, "entries"), "n", "Number of entries into the open quadrants.", 0),
+      m("Closed quadrant time", closedT, "s", "Seconds spent in the closed quadrants."),
+      m("Total quadrant entries", sum(open, "entries") + sum(closed, "entries"), "n", "General activity measure.", 0),
+    ];
+  },
   "y-maze": ({ summary: s, zones, track }) => {
     const arms = zones.filter((z) => z.id.startsWith("arm-")).map((z) => z.id);
     const seq = entrySequence(track, zones, arms);

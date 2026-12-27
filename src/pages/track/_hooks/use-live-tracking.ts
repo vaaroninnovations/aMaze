@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Point, TrackPoint } from "@/lib/tracking/types.ts";
+import { createMovementMonitor, detectMaze } from "@/lib/tracking/maze-detect.ts";
 import { detectAnimal } from "@/lib/tracking/vision.ts";
 import { startRecorder, type Recorder } from "../_lib/camera-source.ts";
 import type { TrackingSession } from "./use-tracking-session.ts";
 
 /** How often the growing track is pushed to React (results, overlays, charts). */
 const PUBLISH_MS = 250;
-/** How often live auto-follow re-detects the maze (cheap, but no need to run it every frame). */
-const FOLLOW_MS = 2000;
+/** How often to check that the camera and maze are still where they were calibrated. */
+const MOVE_CHECK_MS = 2000;
 
-export type LiveOptions = { record: boolean; maxSeconds: number | null };
+export type LiveOptions = { record: boolean; maxSeconds: number | null; habituationSeconds: number };
 export type Recording = { file: File; url: string };
 
 /**
@@ -20,6 +21,8 @@ export type Recording = { file: File; url: string };
 export function useLiveTracking(s: TrackingSession) {
   const [running, setRunning] = useState(false);
   const [elapsed, setElapsed] = useState(0);
+  /** Seconds left before the trial starts, or null when no countdown is running. */
+  const [countdown, setCountdown] = useState<number | null>(null);
   const [recording, setRecording] = useState<Recording | null>(null);
   const stopRef = useRef<(() => Promise<void>) | null>(null);
 
@@ -36,20 +39,23 @@ export function useLiveTracking(s: TrackingSession) {
     });
   }, []);
 
-  const start = useCallback(
+  const begin = useCallback(
     (opts: LiveOptions) => {
       const session = sRef.current;
-      let mask = session.buildMask();
-      if (!mask || !session.source?.stream || running) return;
-      // The arena can move during the session (auto-follow or manual), so rebuild the mask when it does.
-      let maskArena = session.arena;
+      const mask = session.buildMask();
+      if (!mask || !session.source?.stream) {
+        session.setArenaLocked(false);
+        return;
+      }
+      const cameraMoved = createMovementMonitor(session.background ? detectMaze(session.background, session.templateId) : null);
+      let warned = false;
       clearRecording();
       const recorder: Recorder | null = opts.record ? startRecorder(session.source.stream) : null;
       const points: TrackPoint[] = [];
       let prev: Point | null = null;
       let active = true;
       let lastPublish = 0;
-      let lastFollow = 0;
+      let lastMoveCheck = 0;
       const t0 = performance.now();
 
       const finish = async () => {
@@ -57,6 +63,7 @@ export function useLiveTracking(s: TrackingSession) {
         active = false;
         stopRef.current = null;
         setRunning(false);
+        sRef.current.setArenaLocked(false);
         sRef.current.endLiveTracking([...points]);
         if (recorder) {
           const file = await recorder.stop();
@@ -70,16 +77,21 @@ export function useLiveTracking(s: TrackingSession) {
         const cur = sRef.current;
         const tickStart = performance.now();
         const t = (tickStart - t0) / 1000;
-        if (cur.arena !== maskArena) {
-          maskArena = cur.arena;
-          mask = cur.buildMask() ?? mask;
-        }
-        if (cur.autoFollow && tickStart - lastFollow >= FOLLOW_MS) {
-          lastFollow = tickStart;
-          void cur.followArena();
-        }
         const frame = await cur.grabLive();
-        if (frame && mask) {
+        if (!active) return;
+        // The arena stays put during a trial. If the camera is knocked, say so instead of silently rescoring.
+        if (frame && !warned && tickStart - lastMoveCheck >= MOVE_CHECK_MS) {
+          lastMoveCheck = tickStart;
+          if (cameraMoved(detectMaze(frame, session.templateId))) {
+            warned = true;
+            cur.markCameraMoved();
+            toast.warning("The camera or maze seems to have moved", {
+              description: "Zones no longer line up, so this trial may be unreliable. Stop, recalibrate and repeat it.",
+              duration: 20000,
+            });
+          }
+        }
+        if (frame) {
           const det = detectAnimal(frame, cur.background, mask, cur.settings, prev);
           if (det.found) prev = { x: det.x, y: det.y };
           points.push({ t, x: det.x, y: det.y, found: det.found, area: det.area });
@@ -99,12 +111,46 @@ export function useLiveTracking(s: TrackingSession) {
       };
 
       stopRef.current = finish;
-      session.beginLiveTracking();
+      session.beginLiveTracking(opts.habituationSeconds);
       setElapsed(0);
       setRunning(true);
       void tick();
     },
-    [running, clearRecording],
+    [clearRecording],
+  );
+
+  /** Locks the arena, counts down the habituation time, then starts the trial. */
+  const start = useCallback(
+    (opts: LiveOptions) => {
+      const session = sRef.current;
+      if (stopRef.current || !session.arena || !session.source?.stream) return;
+      session.setArenaLocked(true);
+      if (opts.habituationSeconds <= 0) {
+        begin(opts);
+        return;
+      }
+      const endsAt = performance.now() + opts.habituationSeconds * 1000;
+      const cancel = async () => {
+        clearInterval(timer);
+        stopRef.current = null;
+        setCountdown(null);
+        sRef.current.setArenaLocked(false);
+      };
+      const timer = setInterval(() => {
+        const left = Math.ceil((endsAt - performance.now()) / 1000);
+        if (left > 0) {
+          setCountdown(left);
+          return;
+        }
+        clearInterval(timer);
+        stopRef.current = null;
+        setCountdown(null);
+        begin(opts);
+      }, 100);
+      stopRef.current = cancel;
+      setCountdown(opts.habituationSeconds);
+    },
+    [begin],
   );
 
   const stop = useCallback(() => void stopRef.current?.(), []);
@@ -112,5 +158,5 @@ export function useLiveTracking(s: TrackingSession) {
   // Stop the loop if the page unmounts mid-session.
   useEffect(() => () => void stopRef.current?.(), []);
 
-  return { running, elapsed, recording, start, stop, clearRecording };
+  return { running, countdown, busy: running || countdown !== null, elapsed, recording, start, stop, clearRecording };
 }

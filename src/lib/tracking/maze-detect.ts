@@ -1,10 +1,10 @@
 import { normalizeDeg, rectCenter, rotatePoint } from "./geometry.ts";
 import { getTemplate } from "./templates.ts";
 import type { Arena, Gray, Point, TemplateId } from "./types.ts";
-import { segmentArena, type ArenaRegion } from "./vision.ts";
+import { type ArenaRegion, findBlobs, otsuThreshold, segmentArena } from "./vision.ts";
 
 /** Maze families that can be told apart from the arena outline alone. */
-export type MazeKind = "open-field" | "water-maze" | "elevated-plus" | "y-maze";
+export type MazeKind = "open-field" | "water-maze" | "elevated-plus" | "y-maze" | "zero-maze";
 
 export type MazeDetection = {
   kind: MazeKind;
@@ -18,6 +18,7 @@ export type MazeDetection = {
 export const MAZE_LABELS: Record<MazeKind, string> = {
   "open-field": "Square / rectangular arena",
   "water-maze": "Round arena",
+  "zero-maze": "Ring-shaped track",
   "elevated-plus": "Plus maze (4 arms)",
   "y-maze": "Y-maze (3 arms)",
 };
@@ -165,10 +166,62 @@ function clampSize(id: TemplateId, size: number): number {
 }
 
 /**
- * Recognizes the maze in an image (background or live frame) and fits the arena to it:
- * position, size, rotation and, for arm mazes, the arm width.
+ * Finds a ring-shaped track and measures both its edges. The general search would settle on the
+ * floor visible through the middle, which is a cleaner disc than the track around it.
  */
-export function detectMaze(img: Gray): MazeDetection | null {
+function detectRing(img: Gray): MazeDetection | null {
+  const { data, width, height } = img;
+  const t = otsuThreshold(data);
+  let best: { outer: number; det: MazeDetection } | null = null;
+  for (const bright of [true, false]) {
+    const mask = Uint8Array.from(data, (v) => (v > t === bright ? 1 : 0));
+    const labels = new Int32Array(data.length);
+    for (const { bbox, label } of findBlobs(mask, width, height, width * height * 0.02, labels)) {
+      if (Math.abs(bbox.w / bbox.h - 1) > 0.15) continue;
+      const c = { x: bbox.x + (bbox.w - 1) / 2, y: bbox.y + (bbox.h - 1) / 2 };
+      const edges: { inner: number; outer: number }[] = [];
+      for (let k = 0; k < RAY_COUNT; k++) {
+        const a = (k / RAY_COUNT) * Math.PI * 2;
+        let inner = -1;
+        let outer = -1;
+        for (let r = 0; r <= Math.max(bbox.w, bbox.h); r++) {
+          const x = Math.round(c.x + Math.cos(a) * r);
+          const y = Math.round(c.y + Math.sin(a) * r);
+          if (x < 0 || y < 0 || x >= width || y >= height) break;
+          if (labels[y * width + x] !== label) continue;
+          if (inner < 0) inner = r;
+          outer = r;
+        }
+        if (outer > 0) edges.push({ inner, outer });
+      }
+      if (edges.length < RAY_COUNT * 0.9) continue;
+      const outer = median(edges.map((e) => e.outer));
+      const inner = median(edges.map((e) => e.inner));
+      const round = edges.filter((e) => Math.abs(e.outer - outer) <= Math.max(2, outer * 0.06)).length / edges.length;
+      if (round < 0.8 || inner < outer * 0.4 || (best && best.outer >= outer)) continue;
+      best = {
+        outer,
+        det: {
+          kind: "zero-maze",
+          arena: { shape: "circle", rect: { x: c.x - outer, y: c.y - outer, w: outer * 2, h: outer * 2 } },
+          size: clampSize("zero-maze", (outer - inner) / (2 * outer)),
+          confidence: round,
+        },
+      };
+    }
+  }
+  return best?.det ?? null;
+}
+
+/**
+ * Recognizes the maze in an image (background or live frame) and fits the arena to it:
+ * position, size, rotation and, for arm mazes, the arm width. `expected` is the chosen test.
+ */
+export function detectMaze(img: Gray, expected?: TemplateId | null): MazeDetection | null {
+  if (expected === "zero-maze") {
+    const ring = detectRing(img);
+    if (ring) return ring;
+  }
   const region = segmentArena(img);
   if (!region) return null;
   const { blob } = region;
@@ -229,9 +282,10 @@ export function detectMaze(img: Gray): MazeDetection | null {
 
 /** Template to use for a detection, keeping the user's choice when it fits the detected shape. */
 export function templateFor(kind: MazeKind, current: TemplateId): TemplateId {
-  if (kind === "elevated-plus" || kind === "y-maze") return kind;
+  if (kind === "elevated-plus" || kind === "y-maze" || kind === "zero-maze") return kind;
   if (current === "custom") return current;
-  if (kind === "water-maze") return "water-maze";
+  // Every round test (water, Barnes, zero maze) looks like a plain circle to the detector.
+  if (kind === "water-maze") return getTemplate(current).shape === "circle" ? current : "water-maze";
   const fitsRect = getTemplate(current).shape === "rect" && current !== "elevated-plus" && current !== "y-maze";
   return fitsRect ? current : "open-field";
 }
@@ -265,6 +319,44 @@ export function arenaMoved(prev: Arena, next: Arena): boolean {
   const grow = Math.max(Math.abs(prev.rect.w - next.rect.w), Math.abs(prev.rect.h - next.rect.h)) / size;
   const turn = Math.abs(normalizeDeg((prev.rotation ?? 0) - (next.rotation ?? 0)));
   return shift > 0.015 || grow > 0.02 || turn > 1;
+}
+
+/** Gives an arena the outline a test needs, e.g. a circle for a Barnes maze detected as a box. */
+export function fitArenaToTemplate(arena: Arena, id: TemplateId): Arena {
+  const { shape } = getTemplate(id);
+  if (id === "custom" || arena.shape === shape) return arena;
+  if (shape === "rect") return { ...arena, shape };
+  const c = rectCenter(arena.rect);
+  const side = Math.min(arena.rect.w, arena.rect.h);
+  return { ...arena, shape, rect: { x: c.x - side / 2, y: c.y - side / 2, w: side, h: side } };
+}
+
+/** The shape classification has to be this sure before a frame counts. */
+export const MIN_CONFIDENCE = 0.4;
+const MOVED_FRAMES = 3;
+
+/**
+ * Tells whether the camera or maze was moved, by comparing the maze with where
+ * it stood in the empty calibration image. Only a clear, repeated change counts: the animal itself
+ * regularly throws off a single detection. `tolerance` is a share of the maze size.
+ */
+export function createMovementMonitor(calibration: MazeDetection | null, tolerance = 0.05) {
+  let streak = 0;
+  return (det: MazeDetection | null): boolean => {
+    if (!calibration || calibration.confidence < MIN_CONFIDENCE) return false;
+    if (!det || det.confidence < MIN_CONFIDENCE || det.kind !== calibration.kind) return false;
+    const a = calibration.arena;
+    const b = alignArena(a, det.arena, calibration.kind === "y-maze" ? 120 : 90);
+    const size = Math.max(a.rect.w, a.rect.h, 1);
+    const from = rectCenter(a.rect);
+    const to = rectCenter(b.rect);
+    const moved =
+      Math.hypot(from.x - to.x, from.y - to.y) / size > tolerance ||
+      Math.max(Math.abs(a.rect.w - b.rect.w), Math.abs(a.rect.h - b.rect.h)) / size > tolerance * 2 ||
+      (a.shape !== "circle" && Math.abs(normalizeDeg((a.rotation ?? 0) - (b.rotation ?? 0))) > tolerance * 100);
+    streak = moved ? streak + 1 : 0;
+    return streak >= MOVED_FRAMES;
+  };
 }
 
 /** Moves part of the way toward the new arena so live auto-follow glides instead of jumping. */
